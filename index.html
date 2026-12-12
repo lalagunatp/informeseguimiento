@@ -1260,7 +1260,42 @@ function consultaGviz(id, destino, tq, segundos, encabezados){
 
 let TOKEN = "";
 
+// Cuando el navegador se cansa de esperar, el Apps Script NO se entera: la ejecución sigue
+// corriendo allá hasta terminar o llegar a sus 6 minutos. Si la persona vuelve a picar,
+// se abre otra ejecución encima de la que sigue viva, y con varias personas haciendo eso
+// se llena el cupo de ejecuciones simultáneas de la cuenta: se traba ESTA app y también
+// las demás que corren con la misma cuenta de Google. Por eso:
+//  - una petición idéntica que ya va en camino no se vuelve a mandar: se espera la misma;
+//  - después de un "tardó demasiado", esa acción queda en pausa un minuto (la ejecución
+//    anterior probablemente sigue ocupando el servidor);
+//  - las acciones ligeras (login, cambio de PIN…) esperan menos que la lectura de la base.
+const PROXY_EN_CAMINO = {};
+const PROXY_PAUSA_HASTA = {};
+const PROXY_PAUSA_SEG = 60;
+const PROXY_SEG_POR_ACCION = { login: 60, validar: 60, micambiopin: 60, ultimasCargas: 60 };
+
 function llamarProxy(params){
+  const accion = params.accion || "";
+  const llave = JSON.stringify(params);
+  if (PROXY_EN_CAMINO[llave]) return PROXY_EN_CAMINO[llave];
+
+  const faltan = Math.ceil(((PROXY_PAUSA_HASTA[accion] || 0) - Date.now()) / 1000);
+  if (faltan > 0){
+    return Promise.reject(new Error("El servidor sigue ocupado con la petición anterior. Espera " +
+                                    faltan + " segundos y vuelve a intentar"));
+  }
+
+  const p = llamarProxyJsonp(params, PROXY_SEG_POR_ACCION[accion] || 180).catch(function(e){
+    if (e && e.tardo) PROXY_PAUSA_HASTA[accion] = Date.now() + PROXY_PAUSA_SEG * 1000;
+    throw e;
+  });
+  PROXY_EN_CAMINO[llave] = p;
+  const soltar = function(){ delete PROXY_EN_CAMINO[llave]; };
+  p.then(soltar, soltar);
+  return p;
+}
+
+function llamarProxyJsonp(params, segundos){
   return new Promise(function(res, rej){
     const base = el("urlProxy").value.trim();
     if (!base) return rej(new Error("Falta la URL del proxy en Ajustes de la fuente"));
@@ -1287,7 +1322,12 @@ function llamarProxy(params){
     });
     s2.src = base + (base.indexOf("?") >= 0 ? "&" : "?") + partes.join("&") + "&_=" + Date.now();
     s2.onerror = function(){ limpiar(); rej(new Error("No se pudo contactar el proxy")); };
-    temp = setTimeout(function(){ limpiar(); rej(new Error("El proxy tardó demasiado")); }, 180000);
+    temp = setTimeout(function(){
+      limpiar();
+      const e = new Error("El servidor está tardando más de lo normal. Espera un minuto antes de volver a intentar");
+      e.tardo = true;
+      rej(e);
+    }, segundos * 1000);
     document.head.appendChild(s2);
   });
 }
