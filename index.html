@@ -10950,10 +10950,11 @@ function cartCifras(x){
   const n = function(k){ return x[k].length; };
   const vol = n("ve") + n("vg"), inv = n("ie") + n("ig");
   const canc = vol + inv + n("ot");
-  return { vta:x.vta, ins:x.ins, ve:n("ve"), vg:n("vg"), vt:vol, ie:n("ie"), ig:n("ig"), it:inv, ot:n("ot"), ct:canc, neto:x.ins - canc };
+  return { vta:x.vta, ins:x.ins, ve:n("ve"), vg:n("vg"), vt:vol, ie:n("ie"), ig:n("ig"), it:inv, ot:n("ot"), ct:canc,
+           ce:n("ve") + n("ie"), cg:n("vg") + n("ig"), neto:x.ins - canc };
 }
 function cartLista(x, col){
-  const partes = { ve:["ve"], vg:["vg"], vt:["ve", "vg"], ie:["ie"], ig:["ig"], it:["ie", "ig"], ot:["ot"], ct:["ve", "vg", "ie", "ig", "ot"] }[col] || [];
+  const partes = { ve:["ve"], vg:["vg"], vt:["ve", "vg"], ie:["ie"], ig:["ig"], it:["ie", "ig"], ot:["ot"], ct:["ve", "vg", "ie", "ig", "ot"], ce:["ve", "ie"], cg:["vg", "ig"] }[col] || [];
   let l = [];
   partes.forEach(function(p){ l = l.concat(x[p]); });
   return l;
@@ -10992,6 +10993,9 @@ function carteraHtml(){
   periodos.forEach(function(p){ cif[p.k] = cartCifras(ag.acc[p.k]); });
   const mes = CART.periodo === "mes";
   const unidad = mes ? "mes" : "semana";
+  const sufijo = mes ? "POR MES" : "POR SEMANA";
+  const hayEnCurso = periodos.some(function(p){ return p.enCurso; });
+  const etq = function(p){ return p.corto + (p.enCurso ? "*" : ""); };
 
   // ---- controles ----
   const opt = function(v, txt, sel){ return '<option value="' + repEsc(v) + '"' + (sel ? " selected" : "") + ">" + repEsc(txt) + "</option>"; };
@@ -11013,28 +11017,29 @@ function carteraHtml(){
     "</span></h2><div class=\"controles\">" +
     '<label class="campo">Periodo<select id="cartPeriodo">' + opt("semana", "Semanal", !mes) + opt("mes", "Mensual", mes) + "</select></label>" +
     '<label class="campo">Cuántos periodos<select id="cartN">' + opcN.map(function(n){ return opt(String(n), n + (mes ? " meses" : " semanas"), n === CART.n); }).join("") + "</select></label>" +
-    '<label class="campo">Tarjetas y desglose de<select id="cartSel">' + periodos.slice().reverse().map(function(p){
+    '<label class="campo">Resumen de<select id="cartSel">' + periodos.slice().reverse().map(function(p){
       return opt(p.k, p.largo + (p.enCurso ? " (en curso)" : ""), p.k === CART.sel);
     }).join("") + "</select></label>" +
     '<label class="campo">Municipio<select id="cartMuni">' + opt("", "Todos (total plaza)", !CART.municipio) +
       municipios.map(function(m){ return opt(m, m, m === CART.municipio); }).join("") + "</select></label>" +
     '<label class="campo">Cluster<select id="cartCluster">' + opt("", "Todos", !CART.cluster) +
       listaCl.map(function(k){ return opt(k, k, k === CART.cluster); }).join("") + "</select></label>" +
-    '<label class="campo">Desglose por<select id="cartDesglose">' + opt("municipio", "Municipio", CART.desglose === "municipio") +
-      opt("cluster", "Cluster", CART.desglose === "cluster") + opt("", "Sin desglose", !CART.desglose) + "</select></label>" +
+    '<label class="campo">Agrupar por<select id="cartDesglose">' + opt("municipio", "Municipio", CART.desglose === "municipio") +
+      opt("cluster", "Cluster", CART.desglose === "cluster") + opt("", "Solo total plaza", !CART.desglose) + "</select></label>" +
     "</div>" +
     (CANC.estado !== "ok" ? '<div class="aviso error">No hay cancelaciones: ' + repEsc(CANC.estado) + ". Ventas e instalaciones sí salen.</div>" : "") +
     "</section>";
 
-  // ---- resumen: tarjetas del periodo elegido contra el anterior ----
+  // ---- resumen ejecutivo (como el de Mensual): tarjetas, tendencia y ranking ----
   const a = cif[pSel.k], b = pAnt ? cif[pAnt.k] : null;
   const rotAnt = pAnt ? "vs " + pAnt.corto : "";
-  const cada = periodos.length > 13 ? Math.ceil(periodos.length / 13) : 1;
+  const cada = periodos.length > 13 ? Math.ceil(periodos.length / 13) : (periodos.length > 8 ? 2 : 1);
   const mini = function(campo, nombre){
     return rsColumnas(periodos.map(function(p){
-      return { etq:p.corto, v:cif[p.k][campo], cls: p.k === pSel.k ? "act" : "",
-               tip:p.largo + (p.enCurso ? " (en curso)" : "") + "\n" + nombre + ": " + rsN(cif[p.k][campo]) };
-    }), { alto:70, cada:cada });
+      const es = p.k === pSel.k;
+      return { etq:p.corto, v:cif[p.k][campo], cls: es ? "act" : "", et: es ? rsN(cif[p.k][campo]) : "",
+               tip:nombre + " · " + p.largo + (p.enCurso ? " (en curso)" : "") + "\n" + rsN(cif[p.k][campo]) };
+    }), { alto:84, cada:cada });
   };
   const tile = function(nombre, campo, sub, inv){
     return '<div class="rs-tile"><span class="rs-lb">' + nombre + " · " + repEsc(pSel.corto) + "</span>" +
@@ -11042,97 +11047,129 @@ function carteraHtml(){
       '<div class="rs-sub">' + sub + "</div>" + mini(campo, nombre) + "</div>";
   };
   const tiles =
-    tile("Ventas validadas", "vta", "todas las validadas (fecha de validación)" + (b ? " · antes <b>" + rsN(b.vta) + "</b>" : ""), false) +
-    tile("Instalaciones", "ins", "por fecha de activación" + (b ? " · antes <b>" + rsN(b.ins) + "</b>" : ""), false) +
+    tile("Ventas validadas", "vta", (pSel.enCurso ? unidad + " en curso" : unidad + " cerrad" + (mes ? "o" : "a")) + (b ? " · " + pAnt.corto + " <b>" + rsN(b.vta) + "</b>" : ""), false) +
+    tile("Instalaciones", "ins", "por fecha de activación" + (b ? " · " + pAnt.corto + " <b>" + rsN(b.ins) + "</b>" : ""), false) +
     tile("Cancelaciones voluntarias", "vt", "early churn <b>" + rsN(a.ve) + "</b> · churn general <b>" + rsN(a.vg) + "</b>", true) +
     tile("Cancelaciones involuntarias", "it", "early churn <b>" + rsN(a.ie) + "</b> · churn general <b>" + rsN(a.ig) + "</b>", true) +
     '<div class="rs-tile"><span class="rs-lb">Crecimiento neto · ' + repEsc(pSel.corto) + "</span>" +
       '<div class="rs-val"><b style="color:' + (a.neto < 0 ? "var(--r-tx)" : "var(--v-tx)") + '">' + cartNeto(a.neto) + "</b>" +
-      (b ? '<span class="rs-delta">' + rotAnt + ": " + cartNeto(b.neto) + "</span>" : "") + "</div>" +
+      (b ? '<span class="rs-delta">' + pAnt.corto + ": " + cartNeto(b.neto) + "</span>" : "") + "</div>" +
       '<div class="rs-sub">instalaciones <b>' + rsN(a.ins) + "</b> − cancelaciones <b>" + rsN(a.ct) + "</b>" +
       (a.ot ? " (incluye " + rsN(a.ot) + " de otro tipo)" : "") + "</div>" +
-      '<div class="rs-sub">early churn total <b>' + rsN(a.ve + a.ie) + "</b> · churn general total <b>" + rsN(a.vg + a.ig) + "</b></div></div>";
-  const resumen = rsPanel(pSel.largo + (pSel.enCurso ? " · " + unidad + " en curso, todavía puede cambiar" : "") +
-    (pAnt ? " · comparado con " + pAnt.largo : ""), '<div class="rs-tiles">' + tiles + "</div>");
+      '<div class="rs-sub">early churn total <b>' + rsN(a.ce) + "</b> · churn general total <b>" + rsN(a.cg) + "</b></div></div>";
 
-  // ---- tablas ----
-  const COLS = [
-    { c:"vta", t:"Ventas" }, { c:"ins", t:"Instal." },
-    { c:"ve", t:"Early churn", det:true }, { c:"vg", t:"Churn general", det:true }, { c:"vt", t:"Total", det:true, tot:true },
-    { c:"ie", t:"Early churn", det:true }, { c:"ig", t:"Churn general", det:true }, { c:"it", t:"Total", det:true, tot:true },
-    { c:"ct", t:"Total cancel.", det:true, tot:true }, { c:"neto", t:"Neto" }
-  ];
-  const hayOtros = CANC.estado === "ok" && CANC.otros > 0;
-  const encabezado = function(primera){
-    return "<thead><tr>" + '<th rowspan="2">' + primera + "</th>" +
-      '<th rowspan="2">Ventas validadas</th><th rowspan="2">Instalaciones</th>' +
-      '<th colspan="3">Cancelaciones voluntarias</th><th colspan="3">Cancelaciones involuntarias</th>' +
-      '<th rowspan="2">Total cancelaciones' + (hayOtros ? " *" : "") + '</th><th rowspan="2">Neto<br><span style="font-weight:400">instal. − cancel.</span></th></tr>' +
-      "<tr><th>Early churn</th><th>Churn general</th><th>Total</th><th>Early churn</th><th>Churn general</th><th>Total</th></tr></thead>";
+  // tendencia: cancelaciones apiladas (voluntarias abajo, involuntarias arriba) y early / general
+  const apiladas = function(abajo, arriba, nomAbajo, nomArriba){
+    return rsColumnas(periodos.map(function(p){
+      const c = cif[p.k], es = p.k === pSel.k;
+      return { etq:p.corto, v:c[abajo], cls:"act", ext:{ v:c[arriba], cls:"nar" }, et: es ? rsN(c[abajo] + c[arriba]) : "",
+               tip:p.largo + (p.enCurso ? " (en curso)" : "") + "\n" + nomAbajo + ": " + rsN(c[abajo]) + "\n" + nomArriba + ": " + rsN(c[arriba]) +
+                 "\nTotal: " + rsN(c[abajo] + c[arriba]) };
+    }), { alto:150, cada:cada });
   };
-  // celdas de un renglón; prefijo arma el id del detalle (null = sin detalle)
-  const celdas = function(x, prefijo, etqDet){
-    const c = cartCifras(x);
-    return COLS.map(function(col){
-      const v = c[col.c];
-      const extra = col.tot ? "tot" : "";
-      if (col.c === "neto") return '<td class="dif ' + (v < 0 ? "r" : v > 0 ? "v" : "") + '">' + cartNeto(v) + "</td>";
-      if (!col.det || !v || !prefijo) return celdaNum(v, extra);
-      const id = prefijo + "|" + col.c;
-      DET_CART[id] = { lista: cartLista(x, col.c), etiqueta: etqDet + " · " + CART_TITULO[col.c] };
-      return '<td class="' + (extra + " clicable").trim() + (DET_SEL === id ? " on" : "") + '" data-det="' + repEsc(id) + '">' + num(v) + "</td>";
-    }).join("");
-  };
+  const bloqueTipo = rsBloque("Cancelaciones " + (mes ? "por mes" : "por semana"), "voluntarias e involuntarias", "",
+    apiladas("vt", "it", "Voluntarias", "Involuntarias") + rsLeyenda([["Voluntarias", "var(--rs-s1)"], ["Involuntarias", "var(--rs-s2)"]]));
+  const bloqueChurn = rsBloque("Early churn vs churn general", "todas las cancelaciones", "",
+    apiladas("ce", "cg", "Early churn", "Churn general") + rsLeyenda([["Early churn", "var(--rs-s1)"], ["Churn general", "var(--rs-s2)"]]));
 
-  let cuerpo = "";
-  periodos.slice().reverse().forEach(function(p){
-    cuerpo += "<tr" + (p.k === pSel.k ? ' class="cart-sel"' : "") + '><td class="clicable" data-cart-sel="' + p.k + '" title="ver este periodo en las tarjetas y en el desglose">' +
-      repEsc(p.largo) + (p.enCurso ? " · en curso" : "") + "</td>" + celdas(ag.acc[p.k], "cart|" + p.k, p.largo) + "</tr>";
-  });
-  const totPer = cartSuma(periodos.map(function(p){ return ag.acc[p.k]; }));
-  cuerpo += '<tr class="total"><td>Total ' + periodos.length + " " + (mes ? "meses" : "semanas") + "</td>" +
-    celdas(totPer, "cart|__tot__", "Total de los " + periodos.length + " periodos") + "</tr>";
-
-  const notas = [];
-  if (hayOtros) notas.push("* incluye " + num(CANC.otros) + " cancelación(es) de la pestaña cuyo TIPO CANCELACION no dice voluntaria ni involuntaria");
-  if (CANC.estado === "ok" && CANC.sinFecha) notas.push(num(CANC.sinFecha) + " cancelación(es) sin SEMANA BAJA ni FECHA BAJA no entran en ningún periodo");
-  if (CANC.estado === "ok") notas.push("CLIENTES CANCELADOS trae " + num(CANC.filas.length) + " cuenta(s)" +
-    (mes ? "; el mes sale de FECHA BAJA" : "; la semana sale de SEMANA BAJA (si viene vacía, de FECHA BAJA)"));
-  notas.push("Ventas: todas las que tienen fecha de validación, digan lo que digan en la columna J. Instalaciones: con la regla de instalación de Ajustes, igual que Semanal y Mensual");
-  notas.push("Toca un periodo para verlo en las tarjetas y en el desglose; toca una cifra de cancelaciones para ver las cuentas");
-
-  const detSel = DET_SEL && DET_CART[DET_SEL] ? DET_SEL : "";
-  let html = controles + resumen +
-    '<section class="panel"><h2>Cartera · por ' + unidad + ' <span class="sub">del más reciente al más viejo</span></h2>' +
-    '<div class="scroll"><table class="compacta">' + encabezado(mes ? "Mes" : "Semana") + "<tbody>" + cuerpo + "</tbody></table></div>" +
-    '<div class="leyenda">' + notas.join(" · ") + "</div></section>";
-  if (detSel.indexOf("cart|") === 0) html += detalleCarteraHtml(detSel);
-
-  // ---- desglose del periodo elegido ----
+  let rank = "";
   if (CART.desglose){
     const g = ag.grp[pSel.k];
-    const grupos = Object.keys(g).sort(function(x, y){
-      const cx = cartCifras(g[x]), cy = cartCifras(g[y]);
-      return (cy.ins + cy.ct) - (cx.ins + cx.ct) || x.localeCompare(y, "es");
-    });
-    let cg = "";
-    grupos.forEach(function(nom){
-      cg += "<tr><td>" + repEsc(nom) + "</td>" + celdas(g[nom], "cartg|" + nom, nom + " · " + pSel.largo) + "</tr>";
-    });
-    cg += '<tr class="total"><td>Total</td>' + celdas(ag.acc[pSel.k], null, "") + "</tr>";
-    const nomG = CART.desglose === "cluster" ? "Cluster" : "Municipio";
-    html += '<section class="panel"><h2>Cartera · por ' + nomG.toLowerCase() + ' <span class="sub">' + repEsc(pSel.largo) +
-      (pSel.enCurso ? " (en curso)" : "") + "</span></h2>" +
-      (grupos.length
-        ? '<div class="scroll"><table class="compacta">' + encabezado(nomG) + "<tbody>" + cg + "</tbody></table></div>"
-        : '<div class="aviso">Sin movimientos en ese periodo.</div>') + "</section>";
-    if (detSel.indexOf("cartg|") === 0) html += detalleCarteraHtml(detSel);
+    const filasRk = Object.keys(g).map(function(nom){ const c = cartCifras(g[nom]); return { nom:nom, c:c }; })
+      .filter(function(x){ return x.c.ct; })
+      .sort(function(x, y){ return (y.c.ct - x.c.ct) || x.nom.localeCompare(y.nom, "es"); })
+      .map(function(x){
+        return { etq:x.nom, v:x.c.ct, txt:"<b>" + rsN(x.c.ct) + "</b> · vol " + rsN(x.c.vt) + " · invol " + rsN(x.c.it),
+                 tip:x.nom + " · " + pSel.largo + "\nVoluntarias: " + rsN(x.c.vt) + "\nInvoluntarias: " + rsN(x.c.it) +
+                   "\nEarly churn: " + rsN(x.c.ce) + "\nChurn general: " + rsN(x.c.cg) + "\nInstalaciones: " + rsN(x.c.ins) };
+      });
+    rank = rsBloque("Cancelaciones por " + (CART.desglose === "cluster" ? "cluster" : "municipio") + " · " + pSel.corto, "de mayor a menor", "",
+      filasRk.length ? rsRanking(filasRk) : '<p class="rs-nota">Sin cancelaciones en ese periodo.</p>');
   }
+  const resumen = rsPanel(pSel.largo + (pSel.enCurso ? " · en curso, todavía puede cambiar" : "") + " · tendencia de " + periodos.length + " " + (mes ? "mes(es)" : "semana(s)"),
+    '<div class="rs-tiles">' + tiles + "</div>" + '<div class="rs-dos">' + bloqueTipo + bloqueChurn + "</div>" + rank);
+
+  // ---- tablas, una por métrica (como Mensual): grupos en renglones, periodos en columnas ----
+  const grupos = [];
+  if (CART.desglose){
+    const peso = {};
+    periodos.forEach(function(p){
+      Object.keys(ag.grp[p.k]).forEach(function(g){
+        const c = cartCifras(ag.grp[p.k][g]);
+        peso[g] = (peso[g] || 0) + c.vta + c.ins + c.ct;
+      });
+    });
+    Object.keys(peso).sort(function(x, y){ return (peso[y] - peso[x]) || x.localeCompare(y, "es"); }).forEach(function(g){ grupos.push(g); });
+  }
+  const nomGrupo = CART.desglose === "cluster" ? "Cluster" : (CART.desglose === "municipio" ? "Municipio" : "Plaza");
+  // cubeta de un grupo (null = total) en un periodo (null = todos los periodos)
+  const cubeta = function(g, k){
+    if (k === null) return cartSuma(periodos.map(function(p){ return cubeta(g, p.k); }));
+    if (g === null) return ag.acc[k];
+    return ag.grp[k][g] || cartNuevo();
+  };
+  const enc = "<thead><tr><th>" + nomGrupo + "</th>" + periodos.map(function(p){ return "<th>" + etq(p) + "</th>"; }).join("") +
+    '<th class="tot">Total</th></tr></thead>';
+
+  // celda: col = campo de cartCifras; las de cancelaciones abren el detalle de las cuentas
+  const celda = function(g, k, col, extra, rotulo){
+    const x = cubeta(g, k);
+    const v = cartCifras(x)[col];
+    const cls = ((k === null ? "tot " : "") + (extra || "")).trim();
+    if (col === "neto") return '<td class="dif ' + (v < 0 ? "r" : v > 0 ? "v" : "") + (k === null ? " tot" : "") + '">' + cartNeto(v) + "</td>";
+    if (!CART_TITULO[col] || !v) return celdaNum(v, cls);
+    const id = "cart|" + (g === null ? "__tot__" : g) + "|" + (k === null ? "__tot__" : k) + "|" + col;
+    const per = k === null ? "Total de los " + periodos.length + " periodos" : periodos.find(function(p){ return p.k === k; }).largo;
+    DET_CART[id] = { lista: cartLista(x, col), etiqueta: (rotulo || (g === null ? "Total plaza" : g)) + " · " + per + " · " + CART_TITULO[col] };
+    return '<td class="' + (cls + " clicable").trim() + (DET_SEL === id ? " on" : "") + '" data-det="' + repEsc(id) + '">' + num(v) + "</td>";
+  };
+  const renglon = function(g, col, rotulo, clase){
+    return "<tr" + (clase ? ' class="' + clase + '"' : "") + "><td>" + repEsc(rotulo) + "</td>" +
+      periodos.map(function(p){ return celda(g, p.k, col); }).join("") + celda(g, null, col) + "</tr>";
+  };
+  // hijos: [[col, rótulo]] que se abren debajo de cada grupo (early churn / churn general)
+  const tabla = function(col, hijos){
+    let filas = "";
+    grupos.forEach(function(g){
+      filas += renglon(g, col, g);
+      (hijos || []).forEach(function(h){ filas += renglon(g, h[0], h[1], "hijo"); });
+    });
+    filas += renglon(null, col, "Total", "total");
+    if (!grupos.length || hijos) (hijos || []).forEach(function(h){ filas += renglon(null, h[0], h[1], "hijo"); });
+    return '<div class="scroll"><table class="compacta">' + enc + "<tbody>" + filas + "</tbody></table></div>";
+  };
+  const panel = function(titulo, nota, cuerpo, cols){
+    let h = '<section class="panel"><h2>' + titulo + " " + sufijo + ' <span class="sub">' + nota + "</span></h2>" + cuerpo + "</section>";
+    const detCol = DET_SEL && DET_CART[DET_SEL] ? DET_SEL.slice(DET_SEL.lastIndexOf("|") + 1) : "";
+    if (detCol && cols.indexOf(detCol) >= 0) h += detalleCarteraHtml(DET_SEL);
+    return h;
+  };
+  const hijosChurn = function(e, g){ return [[e, "· early churn"], [g, "· churn general"]]; };
+
+  let html = controles + resumen +
+    panel("VENTAS VALIDADAS", "todas las que tienen fecha de validación (columna E), digan lo que digan en la columna J", tabla("vta"), []) +
+    panel("INSTALACIONES", "por fecha de activación (columna F), con la regla de instalación de Ajustes", tabla("ins"), []) +
+    panel("CANCELACIONES VOLUNTARIAS", "CLIENTES CANCELADOS · " + (mes ? "mes de FECHA BAJA" : "SEMANA BAJA") + " · debajo de cada " + nomGrupo.toLowerCase() +
+      " su early churn y churn general · toca una cifra para ver las cuentas", tabla("vt", hijosChurn("ve", "vg")), ["vt", "ve", "vg"]) +
+    panel("CANCELACIONES INVOLUNTARIAS", "CLIENTES CANCELADOS · " + (mes ? "mes de FECHA BAJA" : "SEMANA BAJA") + " · toca una cifra para ver las cuentas",
+      tabla("it", hijosChurn("ie", "ig")), ["it", "ie", "ig"]) +
+    panel("TOTAL CANCELACIONES", "voluntarias + involuntarias" + (CANC.otros ? " + " + num(CANC.otros) + " de otro tipo en toda la pestaña" : "") +
+      " · early churn y churn general de las dos", tabla("ct", hijosChurn("ce", "cg")), ["ct", "ce", "cg"]) +
+    panel("CRECIMIENTO NETO", "instalaciones − cancelaciones", tabla("neto"), []);
+
+  const notas = [];
+  if (hayEnCurso) notas.push("* " + unidad + " en curso, va parcial");
+  if (CANC.estado === "ok"){
+    notas.push("CLIENTES CANCELADOS trae " + num(CANC.filas.length) + " cuenta(s)");
+    if (CANC.sinFecha) notas.push(num(CANC.sinFecha) + " sin SEMANA BAJA ni FECHA BAJA no entran en ningún periodo");
+  }
+  html += '<div class="leyenda">' + notas.join(" · ") + ".</div>";
   return html;
 }
 
-const CART_TITULO = { ve:"voluntarias early churn", vg:"voluntarias churn general", vt:"voluntarias",
-  ie:"involuntarias early churn", ig:"involuntarias churn general", it:"involuntarias", ct:"todas las cancelaciones" };
+const CART_TITULO = { ve:"voluntarias early churn", vg:"voluntarias churn general", vt:"cancelaciones voluntarias",
+  ie:"involuntarias early churn", ig:"involuntarias churn general", it:"cancelaciones involuntarias", ct:"todas las cancelaciones",
+  ce:"early churn (voluntarias e involuntarias)", cg:"churn general (voluntarias e involuntarias)" };
 
 function detalleCarteraHtml(id){
   const info = DET_CART[id];
@@ -11181,13 +11218,6 @@ function activarCartera(){
   });
   cambia("cartCluster", function(v){ CART.cluster = v; CART.clusterEtq = v; });
   cambia("cartDesglose", function(v){ CART.desglose = v; });
-  Array.prototype.forEach.call(document.querySelectorAll("[data-cart-sel]"), function(td){
-    td.addEventListener("click", function(){
-      CART.sel = td.getAttribute("data-cart-sel");
-      if (DET_SEL && DET_SEL.indexOf("cartg|") === 0) DET_SEL = "";
-      pintar();
-    });
-  });
 }
 
 /* ---------- Resumen ejecutivo: gráficas de Semanal, Mensual, Últimos 30 días y Vend X Eventos ----------
