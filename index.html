@@ -188,6 +188,10 @@
   table.compacta th, table.compacta td{padding:5px 7px; font-size:12.5px}
   td.clicable{cursor:pointer; text-decoration:underline; text-decoration-style:dotted}
   td.clicable:hover{background:var(--gris)}
+  /* Cartera: el periodo que se ve en las tarjetas y la cifra cuyo detalle está abierto */
+  tr.cart-sel td{background:#eef4fa}
+  tr.cart-sel td:first-child{font-weight:700}
+  td.clicable.on{background:#dbe7f3; font-weight:700}
   /* acordeón: los renglones que se abren debajo de un tipo de evento (por municipio) */
   tr.hijo td{background:#fbfcfd; color:var(--muted)}
   tr.hijo td:first-child{background:#fbfcfd; padding-left:22px; font-size:12px}
@@ -664,6 +668,7 @@
     <button type="button" data-vista="dias30">Últimos 30 días</button>
     <button type="button" data-vista="vend0">Vend X Eventos</button>
     <button type="button" data-vista="nppf" title="No pagó primer factura">NPPF</button>
+    <button type="button" data-vista="cartera" title="Ventas, instalaciones y cancelaciones por semana o por mes">Cartera</button>
     <button type="button" data-vista="os">Seguimiento OS</button>
     <button type="button" data-vista="ordenes">Atención de órdenes</button>
     <button type="button" data-vista="sabana">Sábana operaciones</button>
@@ -1089,6 +1094,24 @@
     </div>
     <div id="ultimaCargaNppf" class="aviso"></div>
     <div id="avisoCargaNppf" class="aviso oculto"></div>
+  </section>
+
+  <section class="panel oculto" id="panelCargaCancelados">
+    <h2>Actualizar datos · CLIENTES CANCELADOS <span class="sub">sube solo lo nuevo: los renglones del archivo entran hasta arriba de la pestaña CLIENTES CANCELADOS y enseguida se borran los viejos que traigan el mismo número de cuenta (columna A) · lo demás de la pestaña no se toca · de aquí sale la vista Cartera</span></h2>
+    <div class="controles">
+      <label class="campo">Archivos .csv (con las mismas columnas y en el mismo orden que la pestaña: NumeroCuenta en la A, TIPO CANCELACION en la K, SEMANA BAJA en la M, FECHA BAJA en la T…) · puedes elegir varios a la vez y se suben en una sola carga; si una cuenta viene en dos, se queda la del archivo más reciente
+        <input type="file" id="archivoCancelados" accept=".csv,text/csv" multiple>
+      </label>
+      <label class="campo" style="flex-direction:row; align-items:center; gap:8px">
+        <input type="checkbox" id="csvCanceladosTieneEncabezado" style="width:auto" checked>
+        <span style="text-transform:none; letter-spacing:0; font-size:12px">Los archivos traen encabezado (se ignora el primer renglón de cada uno)</span>
+      </label>
+    </div>
+    <div class="acciones">
+      <button id="btnSubirCancelados" class="sec">Subir a CLIENTES CANCELADOS y quitar lo viejo de las mismas cuentas</button>
+    </div>
+    <div id="ultimaCargaCancelados" class="aviso"></div>
+    <div id="avisoCargaCancelados" class="aviso oculto"></div>
   </section>
 
   <section class="panel oculto" id="panelCargaDatos">
@@ -1834,13 +1857,43 @@ async function leerArchivoNppf(archivo, conEncabezado){
   return { filas: filas, anchoMax: anchoMax };
 }
 
-async function subirNppf(){
-  const caja = el("avisoCargaNppf");
+function subirNppf(){
+  return subirPorCuenta({
+    caja: "avisoCargaNppf", archivo: "archivoNppf", encabezado: "csvNppfTieneEncabezado", boton: "btnSubirNppf",
+    accion: "subirNppf", hoja: "la pestaña NPPF",
+    alTerminar: function(){ NPPF.estado = "sin cargar"; }   // la vista NPPF vuelve a leer la pestaña
+  });
+}
+
+// CLIENTES CANCELADOS: misma mecánica que NPPF (llave = número de cuenta, columna A). Además
+// se revisa que el archivo sí sea el de cancelados: la columna K (TIPO CANCELACION) dice
+// CANCELACION VOLUNTARIA / INVOLUNTARIA en la mayoría de los renglones.
+function subirCancelados(){
+  return subirPorCuenta({
+    caja: "avisoCargaCancelados", archivo: "archivoCancelados", encabezado: "csvCanceladosTieneEncabezado", boton: "btnSubirCancelados",
+    accion: "subirCancelados", hoja: "CLIENTES CANCELADOS",
+    revisar: function(filas){
+      const iK = letraAIndice("K");
+      const ok = filas.filter(function(f){ return normaliza(f[iK]).indexOf("VOLUNTARIA") >= 0; }).length;
+      if (ok < filas.length / 2){
+        return "solo " + ok + " de " + filas.length + " renglón(es) dicen CANCELACION VOLUNTARIA o INVOLUNTARIA en la columna K; " +
+          "revisa que sea el reporte de clientes cancelados con sus columnas en el mismo orden que la pestaña";
+      }
+      return "";
+    },
+    alTerminar: function(){ CANC.estado = "sin cargar"; }   // CARTERA vuelve a leer la pestaña
+  });
+}
+
+// o: { caja, archivo, encabezado, boton (ids), accion (del Apps Script), hoja (para los avisos),
+//      revisar(filas) -> "" o el motivo por el que el archivo no sirve, alTerminar() }
+async function subirPorCuenta(o){
+  const caja = el(o.caja);
   caja.classList.remove("oculto");
   caja.classList.remove("error");
-  const archivos = Array.from(el("archivoNppf").files || []);
+  const archivos = Array.from(el(o.archivo).files || []);
   if (!archivos.length){ caja.classList.add("error"); caja.innerHTML = "Elige primero uno o más archivos .csv."; return; }
-  const conEncabezado = el("csvNppfTieneEncabezado").checked;
+  const conEncabezado = el(o.encabezado).checked;
 
   // el más reciente primero: así, en una cuenta repetida, gana el suyo
   archivos.sort(function(a, b){ return b.lastModified - a.lastModified; });
@@ -1848,7 +1901,8 @@ async function subirNppf(){
   const buenos = [], malos = [];
   for (const archivo of archivos){
     const r = await leerArchivoNppf(archivo, conEncabezado);
-    if (r.error) malos.push({ nombre: archivo.name, error: r.error });
+    const motivo = r.error || (o.revisar ? o.revisar(r.filas) : "");
+    if (motivo) malos.push({ nombre: archivo.name, error: motivo });
     else buenos.push({ nombre: archivo.name, filas: r.filas, anchoMax: r.anchoMax });
   }
   const listaMalos = malos.map(function(m){ return "<b>" + repEsc(m.nombre) + "</b>: " + m.error; }).join("<br>");
@@ -1885,9 +1939,9 @@ async function subirNppf(){
     buenos.map(function(b){ return "  • " + b.nombre + ": " + b.subidos + " renglón(es)"; }).join("\n") +
     (malos.length ? "\n\nArchivos que NO se suben porque traen error (" + malos.length + "):\n" +
       malos.map(function(m){ return "  • " + m.nombre; }).join("\n") : "") +
-    "\n\nSe van a AGREGAR " + filas.length + " renglón(es) hasta arriba de la pestaña NPPF (uno por cuenta" +
+    "\n\nSe van a AGREGAR " + filas.length + " renglón(es) hasta arriba de " + o.hoja + " (uno por cuenta" +
     (omitidos.length ? "; NO se suben " + omitidos.join(" y ") : "") + ").\n\n" +
-    "Enseguida se BORRAN los renglones viejos de NPPF que traigan esas mismas cuentas. El resto de la pestaña no se toca.\n\n" +
+    "Enseguida se BORRAN los renglones viejos de " + o.hoja + " que traigan esas mismas cuentas. El resto de la pestaña no se toca.\n\n" +
     "No se puede deshacer. ¿Continuar?"
   );
   if (!ok) return;
@@ -1904,7 +1958,7 @@ async function subirNppf(){
   if (actual.length) envios.push(actual);
   envios.reverse();   // el pedazo más viejo primero, para que lo más reciente quede hasta arriba
 
-  const btn = el("btnSubirNppf");
+  const btn = el(o.boton);
   btn.disabled = true;
   let agregados = 0, eliminados = 0, total = null, hechos = 0;
   try{
@@ -1913,7 +1967,7 @@ async function subirNppf(){
         (envios.length > 1 ? " (envío " + (hechos + 1) + " de " + envios.length + ")" : "") +
         "… no cierres la página.";
       const r = await llamarProxyPost({
-        accion: "subirNppf",
+        accion: o.accion,
         token: TOKEN,
         filas: JSON.stringify(envio)
       });
@@ -1924,11 +1978,11 @@ async function subirNppf(){
       hechos++;
     }
     caja.innerHTML = "Listo: entraron " + agregados + " renglón(es) arriba de " + buenos.length + " archivo(s) y se quitaron " +
-      eliminados + " viejo(s) con la misma cuenta. La pestaña NPPF quedó con " + (total != null ? total : "?") + " renglón(es)." +
+      eliminados + " viejo(s) con la misma cuenta. " + o.hoja.charAt(0).toUpperCase() + o.hoja.slice(1) + " quedó con " + (total != null ? total : "?") + " renglón(es)." +
       (omitidos.length ? "<br>No se subieron: " + omitidos.join(" · ") + "." : "") +
       (malos.length ? "<br><br>Estos archivos NO se subieron:<br>" + listaMalos : "");
     if (malos.length) caja.classList.add("error");
-    el("archivoNppf").value = "";
+    el(o.archivo).value = "";
   }catch(e){
     caja.classList.add("error");
     caja.innerHTML = "No se pudo subir: " + e.message +
@@ -1938,7 +1992,7 @@ async function subirNppf(){
   }finally{
     btn.disabled = false;
     if (hechos){
-      NPPF.estado = "sin cargar";   // la vista NPPF vuelve a leer la pestaña
+      if (o.alTerminar) o.alTerminar();
       cargarUltimasCargas();
     }
   }
@@ -4212,6 +4266,7 @@ function ultimasCargasMenuHtml(){
   const partes = [
     lineaUltimaCarga("Base de datos", ULTIMAS_CARGAS.baseDatos),
     lineaUltimaCarga("NPPF", ULTIMAS_CARGAS.nppf),
+    lineaUltimaCarga("Clientes cancelados", ULTIMAS_CARGAS.cancelados),
     lineaUltimaCarga("Venta técnico", ULTIMAS_CARGAS.ventaTecnico),
     lineaUltimaCarga("OS por instalar", ULTIMAS_CARGAS.osPorInstalar),
     lineaUltimaCarga("Atención de órdenes", ULTIMAS_CARGAS.atencionOrdenes)
@@ -4233,6 +4288,8 @@ function pintarUltimasCargas(){
   if (cBd) cBd.textContent = textoUltimaCarga(ULTIMAS_CARGAS.baseDatos);
   const cNp = el("ultimaCargaNppf");
   if (cNp) cNp.textContent = textoUltimaCarga(ULTIMAS_CARGAS.nppf);
+  const cCc = el("ultimaCargaCancelados");
+  if (cCc) cCc.textContent = textoUltimaCarga(ULTIMAS_CARGAS.cancelados);
   const cVt = el("ultimaCargaVentaTecnico");
   if (cVt) cVt.textContent = textoUltimaCarga(ULTIMAS_CARGAS.ventaTecnico);
   const cOs = el("ultimaCargaOsPorInstalar");
@@ -4250,6 +4307,7 @@ async function cargarUltimasCargas(){
       ULTIMAS_CARGAS = {
         baseDatos: r.baseDatos || null,
         nppf: r.nppf || null,
+        cancelados: r.cancelados || null,
         ventaTecnico: r.ventaTecnico || null,
         osPorInstalar: r.osPorInstalar || null,
         atencionOrdenes: r.atencionOrdenes || null
@@ -10708,6 +10766,430 @@ function detalleNppfHtml(){
     }).join("") + "</tbody></table></div></section>";
 }
 
+/* ---------- CARTERA: ventas, instalaciones y cancelaciones por semana o por mes ----------
+   Ventas = TODAS las validadas (fecha de validación, columna E de BASE DE DATOS, sin
+   importar lo que diga la columna J). Instalaciones = fecha de activación (columna F),
+   con la misma regla de instalación de Semanal. Cancelaciones = pestaña CLIENTES
+   CANCELADOS: voluntaria / involuntaria sale de TIPO CANCELACION (K), early churn /
+   churn general de TIPO CHURN (L); la semana es SEMANA BAJA (M, "202601") y el mes sale
+   de FECHA BAJA (T). Solo se filtra por cluster y municipio (total plaza por defecto). */
+
+let CANC = { estado:"sin cargar", filas:[], otros:0, sinFecha:0, orden:"" };
+let CARGANDO_CANC = false;
+// periodo: semana | mes · n: cuántos periodos · sel: periodo de las tarjetas ("" = el más reciente)
+// cluster: llave del cluster ("" = todos) · municipio ("" = todos) · desglose: municipio | cluster | ""
+const CART = { periodo:"semana", n:12, sel:"", cluster:"", clusterEtq:"", municipio:"", desglose:"municipio" };
+let DET_CART = {};
+
+// "202601" (o 202601 como número) -> "2026-01", la misma clave de semana que usa la app
+function semanaDeBaja(v){
+  const m = /^(\d{4})\D?(\d{1,2})(?:\.0+)?$/.exec(String(v == null ? "" : v).trim());
+  if (!m) return "";
+  const s = Number(m[2]);
+  return (s >= 1 && s <= 53) ? m[1] + "-" + String(s).padStart(2, "0") : "";
+}
+
+async function cargarCancelados(){
+  if (CARGANDO_CANC) return;
+  CARGANDO_CANC = true;
+  CANC = { estado:"cargando", filas:[], otros:0, sinFecha:0, orden:"" };
+  try{
+    const t = await traerHoja("CLIENTES CANCELADOS");
+    const rows = t.rows || [];
+    if (rows.length < 2){
+      CANC.estado = "la pestaña CLIENTES CANCELADOS llegó vacía";
+    } else {
+      const iEnc = filaEncabezado(rows, ["TIPO CANCELACION", "FECHA BAJA", "SEMANA BAJA", "CLUSTER"]);
+      const enc = celdasTexto(rows[iEnc]);
+      // por encabezado; si no aparece, la letra de siempre
+      const col = function(pistas, letra){ const i = buscaCol(enc, pistas); return i >= 0 ? i : letraAIndice(letra); };
+      const iCta = col(["NUMEROCUENTA", "NUMERO CUENTA", "CUENTA"], "A");
+      const iClu = col(["CLUSTER"], "B");
+      const iCan = col(["CANALVENTA", "CANAL"], "E");
+      const iPlan = col(["PLANHOMOLOGADO", "PLAN"], "G");
+      const iVida = col(["MESES VIDA"], "I");
+      const iTipo = col(["TIPO CANCELACION"], "K");
+      const iChurn = col(["TIPO CHURN"], "L");
+      const iSem = col(["SEMANA BAJA"], "M");
+      const iMot = col(["MOTIVO BAJA"], "N");
+      const iSub = col(["SUB MOTIVO", "SUBMOTIVO"], "O");
+      const iVend = col(["VENDEDOR"], "R");
+      const iAct = col(["FECHA ACTIVACION"], "S");
+      const iBaja = col(["FECHA BAJA"], "T");
+
+      const crudos = [];
+      for (let i = iEnc + 1; i < rows.length; i++){
+        const v = celdasTexto(rows[i]);
+        if (!v.some(function(x){ return x !== ""; })) continue;
+        crudos.push(v);
+      }
+
+      // La hoja muestra las fechas como 1/4/2026 (mes/día): la mayoría de los días caen en
+      // 1..12, así que el orden se decide con la SEMANA BAJA: gana el que haga coincidir
+      // la semana de la fecha con la de la columna M
+      let mdy = 0, dmy = 0;
+      crudos.forEach(function(v){
+        const s = semanaDeBaja(v[iSem]);
+        if (!s || !v[iBaja]) return;
+        const a = textoAFecha(v[iBaja], "mdy"), b = textoAFecha(v[iBaja], "dmy");
+        if (a && isoSemana(a) === s) mdy++;
+        if (b && isoSemana(b) === s) dmy++;
+      });
+      const orden = mdy !== dmy ? (mdy > dmy ? "mdy" : "dmy")
+        : detectarOrden(crudos.slice(0, 500).map(function(v){ return v[iBaja] || ""; }).concat(crudos.slice(0, 500).map(function(v){ return v[iAct] || ""; })));
+
+      const filas = [];
+      let otros = 0, sinFecha = 0;
+      crudos.forEach(function(v){
+        const tipoTxt = v[iTipo] || "";
+        const nt = normaliza(tipoTxt);
+        const tipo = nt.indexOf("INVOLUNTARIA") >= 0 ? "inv" : (nt.indexOf("VOLUNTARIA") >= 0 ? "vol" : "otro");
+        if (tipo === "otro") otros++;
+        const churnTxt = v[iChurn] || "";
+        const fBaja = v[iBaja] ? textoAFecha(v[iBaja], orden) : null;
+        const fAct = v[iAct] ? textoAFecha(v[iAct], orden) : null;
+        let sem = semanaDeBaja(v[iSem]);
+        if (!sem && fBaja) sem = isoSemana(fBaja);
+        let mes = fBaja ? claveMes(fBaja) : "";
+        if (!mes && sem){ const l = lunesDe(sem); mes = claveMes(new Date(l.getFullYear(), l.getMonth(), l.getDate() + 3)); }
+        if (!sem && !mes) sinFecha++;
+        filas.push({
+          cuenta: v[iCta] || "", cluster: v[iClu] || "", canal: v[iCan] || "", plan: v[iPlan] || "",
+          vida: v[iVida] || "", tipo: tipo, tipoTxt: tipoTxt,
+          churn: normaliza(churnTxt).indexOf("EARLY") >= 0 ? "early" : "general", churnTxt: churnTxt,
+          motivo: v[iMot] || "", sub: v[iSub] || "", vendedor: v[iVend] || "",
+          fAct: fAct, fBaja: fBaja, sem: sem, mes: mes
+        });
+      });
+      CANC = { estado: filas.length ? "ok" : "la pestaña CLIENTES CANCELADOS no trae renglones", filas: filas,
+               otros: otros, sinFecha: sinFecha, orden: orden };
+    }
+  }catch(e){
+    CANC = { estado:"no se pudo leer la pestaña CLIENTES CANCELADOS: " + e.message, filas:[], otros:0, sinFecha:0, orden:"" };
+  }
+  CARGANDO_CANC = false;
+  if (VISTA === "cartera") pintar();
+}
+
+function cartCumple(cluster){
+  if (CART.cluster && llaveCluster(cluster) !== CART.cluster) return false;
+  if (CART.municipio && municipioDe({ cluster:cluster }) !== CART.municipio) return false;
+  return true;
+}
+
+function cartGrupo(cluster){
+  if (CART.desglose === "cluster") return llaveCluster(cluster) || "SIN CLUSTER";
+  if (CART.desglose === "municipio") return municipioDe({ cluster:cluster });
+  return "";
+}
+
+// los periodos que se muestran, del más viejo al más reciente (el último es el que va en curso)
+function cartPeriodos(){
+  const hoy = new Date();
+  const lista = [];
+  if (CART.periodo === "mes"){
+    for (let i = CART.n - 1; i >= 0; i--){
+      const d = new Date(hoy.getFullYear(), hoy.getMonth() - i, 1);
+      const k = claveMes(d);
+      lista.push({ k:k, corto:etqMes(k), largo:NOMBRE_MES[d.getMonth()] + " " + d.getFullYear(), enCurso: i === 0 });
+    }
+  } else {
+    const actual = isoSemana(hoy);
+    const ks = [actual];
+    for (let i = 1; i < CART.n; i++) ks.unshift(claveAnterior(ks[0]));
+    ks.forEach(function(k){
+      const l = lunesDe(k), dom = new Date(l.getFullYear(), l.getMonth(), l.getDate() + 6);
+      lista.push({ k:k, corto:"S" + Number(k.split("-")[1]), enCurso: k === actual,
+                   largo:"Semana " + etiquetaSemana(k) + " · " + repFecha(l) + " al " + repFecha(dom) });
+    });
+  }
+  return lista;
+}
+
+// claves de las cubetas de cancelación: v/i (voluntaria/involuntaria) + e/g (early/general), ot = otro tipo
+const CART_CANC = ["ve", "vg", "ie", "ig", "ot"];
+function cartNuevo(){ return { vta:0, ins:0, ve:[], vg:[], ie:[], ig:[], ot:[] }; }
+
+// acumula por periodo (acc[k]) y por grupo del desglose dentro de cada periodo (grp[k][g])
+function cartAgregar(periodos){
+  const enLista = {};
+  periodos.forEach(function(p){ enLista[p.k] = true; });
+  const mes = CART.periodo === "mes";
+  const fn = mes ? claveMes : isoSemana;
+  const acc = {}, grp = {};
+  periodos.forEach(function(p){ acc[p.k] = cartNuevo(); grp[p.k] = {}; });
+  const caja = function(k, cluster){
+    const g = cartGrupo(cluster);
+    if (!grp[k][g]) grp[k][g] = cartNuevo();
+    return [acc[k], grp[k][g]];
+  };
+  FILAS.forEach(function(f){
+    if (!cartCumple(f.cluster)) return;
+    if (f.fVal){
+      const k = fn(f.fVal);
+      if (enLista[k]) caja(k, f.cluster).forEach(function(c){ c.vta++; });
+    }
+    if (esInstalada(f)){
+      const k = fn(f.fIns);
+      if (enLista[k]) caja(k, f.cluster).forEach(function(c){ c.ins++; });
+    }
+  });
+  if (CANC.estado === "ok"){
+    CANC.filas.forEach(function(c){
+      const k = mes ? c.mes : c.sem;
+      if (!k || !enLista[k] || !cartCumple(c.cluster)) return;
+      const cl = c.tipo === "otro" ? "ot" : (c.tipo === "vol" ? "v" : "i") + (c.churn === "early" ? "e" : "g");
+      caja(k, c.cluster).forEach(function(x){ x[cl].push(c); });
+    });
+  }
+  return { acc:acc, grp:grp };
+}
+
+// cifras de una cubeta; las listas se juntan para el detalle de cada columna
+function cartCifras(x){
+  const n = function(k){ return x[k].length; };
+  const vol = n("ve") + n("vg"), inv = n("ie") + n("ig");
+  const canc = vol + inv + n("ot");
+  return { vta:x.vta, ins:x.ins, ve:n("ve"), vg:n("vg"), vt:vol, ie:n("ie"), ig:n("ig"), it:inv, ot:n("ot"), ct:canc, neto:x.ins - canc };
+}
+function cartLista(x, col){
+  const partes = { ve:["ve"], vg:["vg"], vt:["ve", "vg"], ie:["ie"], ig:["ig"], it:["ie", "ig"], ot:["ot"], ct:["ve", "vg", "ie", "ig", "ot"] }[col] || [];
+  let l = [];
+  partes.forEach(function(p){ l = l.concat(x[p]); });
+  return l;
+}
+function cartSuma(cajas){
+  const t = cartNuevo();
+  cajas.forEach(function(x){
+    t.vta += x.vta; t.ins += x.ins;
+    CART_CANC.forEach(function(k){ t[k] = t[k].concat(x[k]); });
+  });
+  return t;
+}
+
+// cambio contra el periodo anterior; inv = true cuando subir es malo (cancelaciones)
+function cartDelta(act, base, rotulo, inv){
+  if (!base) return "";
+  const r = Math.round((act - base) / base * 100);
+  const bueno = inv ? r < 0 : r > 0, malo = inv ? r > 0 : r < 0;
+  return '<span class="rs-delta' + (bueno ? " v" : malo ? " r" : "") + '">' + (r > 0 ? "▲ " : r < 0 ? "▼ " : "= ") + Math.abs(r) + "% " + rotulo + "</span>";
+}
+
+function cartNeto(n){ return (n > 0 ? "+" : "") + n.toLocaleString("es-MX"); }
+
+function carteraHtml(){
+  DET_CART = {};
+  const tit = "Cartera";
+  if (CANC.estado === "sin cargar" || CANC.estado === "cargando" || CARGANDO_CANC){
+    return '<section class="panel"><h2>' + tit + '</h2><div class="aviso">Leyendo la pestaña CLIENTES CANCELADOS…</div></section>';
+  }
+  const periodos = cartPeriodos();
+  if (!periodos.some(function(p){ return p.k === CART.sel; })) CART.sel = periodos[periodos.length - 1].k;
+  const iSel = periodos.findIndex(function(p){ return p.k === CART.sel; });
+  const pSel = periodos[iSel], pAnt = iSel > 0 ? periodos[iSel - 1] : null;
+  const ag = cartAgregar(periodos);
+  const cif = {};
+  periodos.forEach(function(p){ cif[p.k] = cartCifras(ag.acc[p.k]); });
+  const mes = CART.periodo === "mes";
+  const unidad = mes ? "mes" : "semana";
+
+  // ---- controles ----
+  const opt = function(v, txt, sel){ return '<option value="' + repEsc(v) + '"' + (sel ? " selected" : "") + ">" + repEsc(txt) + "</option>"; };
+  // clusters que aparecen en la base o en cancelados; si hay municipio elegido, solo los suyos
+  const clusters = new Map();
+  const anota = function(c){
+    const k = llaveCluster(c);
+    if (!k || clusters.has(k)) return;
+    clusters.set(k, municipioDe({ cluster:c }));
+  };
+  FILAS.forEach(function(f){ anota(f.cluster); });
+  CANC.filas.forEach(function(c){ anota(c.cluster); });
+  const municipios = Array.from(new Set(Array.from(clusters.values()))).sort(function(a, b){ return a.localeCompare(b, "es"); });
+  const listaCl = Array.from(clusters.keys()).filter(function(k){ return !CART.municipio || clusters.get(k) === CART.municipio; })
+    .sort(function(a, b){ return a.localeCompare(b, "es"); });
+  const opcN = mes ? [6, 12, 24] : [8, 12, 26, 52];
+  const controles = '<section class="panel"><h2>Cartera · qué quieres ver <span class="sub">total plaza; si quieres, acota por municipio o cluster' +
+    (GEO.estado === "cargando" || GEO.estado === "sin cargar" ? " · cargando los municipios…" : (GEO.estado !== "ok" ? " · sin municipios (" + repEsc(GEO.estado) + ")" : "")) +
+    "</span></h2><div class=\"controles\">" +
+    '<label class="campo">Periodo<select id="cartPeriodo">' + opt("semana", "Semanal", !mes) + opt("mes", "Mensual", mes) + "</select></label>" +
+    '<label class="campo">Cuántos periodos<select id="cartN">' + opcN.map(function(n){ return opt(String(n), n + (mes ? " meses" : " semanas"), n === CART.n); }).join("") + "</select></label>" +
+    '<label class="campo">Tarjetas y desglose de<select id="cartSel">' + periodos.slice().reverse().map(function(p){
+      return opt(p.k, p.largo + (p.enCurso ? " (en curso)" : ""), p.k === CART.sel);
+    }).join("") + "</select></label>" +
+    '<label class="campo">Municipio<select id="cartMuni">' + opt("", "Todos (total plaza)", !CART.municipio) +
+      municipios.map(function(m){ return opt(m, m, m === CART.municipio); }).join("") + "</select></label>" +
+    '<label class="campo">Cluster<select id="cartCluster">' + opt("", "Todos", !CART.cluster) +
+      listaCl.map(function(k){ return opt(k, k, k === CART.cluster); }).join("") + "</select></label>" +
+    '<label class="campo">Desglose por<select id="cartDesglose">' + opt("municipio", "Municipio", CART.desglose === "municipio") +
+      opt("cluster", "Cluster", CART.desglose === "cluster") + opt("", "Sin desglose", !CART.desglose) + "</select></label>" +
+    "</div>" +
+    (CANC.estado !== "ok" ? '<div class="aviso error">No hay cancelaciones: ' + repEsc(CANC.estado) + ". Ventas e instalaciones sí salen.</div>" : "") +
+    "</section>";
+
+  // ---- resumen: tarjetas del periodo elegido contra el anterior ----
+  const a = cif[pSel.k], b = pAnt ? cif[pAnt.k] : null;
+  const rotAnt = pAnt ? "vs " + pAnt.corto : "";
+  const cada = periodos.length > 13 ? Math.ceil(periodos.length / 13) : 1;
+  const mini = function(campo, nombre){
+    return rsColumnas(periodos.map(function(p){
+      return { etq:p.corto, v:cif[p.k][campo], cls: p.k === pSel.k ? "act" : "",
+               tip:p.largo + (p.enCurso ? " (en curso)" : "") + "\n" + nombre + ": " + rsN(cif[p.k][campo]) };
+    }), { alto:70, cada:cada });
+  };
+  const tile = function(nombre, campo, sub, inv){
+    return '<div class="rs-tile"><span class="rs-lb">' + nombre + " · " + repEsc(pSel.corto) + "</span>" +
+      '<div class="rs-val"><b>' + rsN(a[campo]) + "</b>" + (b ? cartDelta(a[campo], b[campo], rotAnt, inv) : "") + "</div>" +
+      '<div class="rs-sub">' + sub + "</div>" + mini(campo, nombre) + "</div>";
+  };
+  const tiles =
+    tile("Ventas validadas", "vta", "todas las validadas (fecha de validación)" + (b ? " · antes <b>" + rsN(b.vta) + "</b>" : ""), false) +
+    tile("Instalaciones", "ins", "por fecha de activación" + (b ? " · antes <b>" + rsN(b.ins) + "</b>" : ""), false) +
+    tile("Cancelaciones voluntarias", "vt", "early churn <b>" + rsN(a.ve) + "</b> · churn general <b>" + rsN(a.vg) + "</b>", true) +
+    tile("Cancelaciones involuntarias", "it", "early churn <b>" + rsN(a.ie) + "</b> · churn general <b>" + rsN(a.ig) + "</b>", true) +
+    '<div class="rs-tile"><span class="rs-lb">Crecimiento neto · ' + repEsc(pSel.corto) + "</span>" +
+      '<div class="rs-val"><b style="color:' + (a.neto < 0 ? "var(--r-tx)" : "var(--v-tx)") + '">' + cartNeto(a.neto) + "</b>" +
+      (b ? '<span class="rs-delta">' + rotAnt + ": " + cartNeto(b.neto) + "</span>" : "") + "</div>" +
+      '<div class="rs-sub">instalaciones <b>' + rsN(a.ins) + "</b> − cancelaciones <b>" + rsN(a.ct) + "</b>" +
+      (a.ot ? " (incluye " + rsN(a.ot) + " de otro tipo)" : "") + "</div>" +
+      '<div class="rs-sub">early churn total <b>' + rsN(a.ve + a.ie) + "</b> · churn general total <b>" + rsN(a.vg + a.ig) + "</b></div></div>";
+  const resumen = rsPanel(pSel.largo + (pSel.enCurso ? " · " + unidad + " en curso, todavía puede cambiar" : "") +
+    (pAnt ? " · comparado con " + pAnt.largo : ""), '<div class="rs-tiles">' + tiles + "</div>");
+
+  // ---- tablas ----
+  const COLS = [
+    { c:"vta", t:"Ventas" }, { c:"ins", t:"Instal." },
+    { c:"ve", t:"Early churn", det:true }, { c:"vg", t:"Churn general", det:true }, { c:"vt", t:"Total", det:true, tot:true },
+    { c:"ie", t:"Early churn", det:true }, { c:"ig", t:"Churn general", det:true }, { c:"it", t:"Total", det:true, tot:true },
+    { c:"ct", t:"Total cancel.", det:true, tot:true }, { c:"neto", t:"Neto" }
+  ];
+  const hayOtros = CANC.estado === "ok" && CANC.otros > 0;
+  const encabezado = function(primera){
+    return "<thead><tr>" + '<th rowspan="2">' + primera + "</th>" +
+      '<th rowspan="2">Ventas validadas</th><th rowspan="2">Instalaciones</th>' +
+      '<th colspan="3">Cancelaciones voluntarias</th><th colspan="3">Cancelaciones involuntarias</th>' +
+      '<th rowspan="2">Total cancelaciones' + (hayOtros ? " *" : "") + '</th><th rowspan="2">Neto<br><span style="font-weight:400">instal. − cancel.</span></th></tr>' +
+      "<tr><th>Early churn</th><th>Churn general</th><th>Total</th><th>Early churn</th><th>Churn general</th><th>Total</th></tr></thead>";
+  };
+  // celdas de un renglón; prefijo arma el id del detalle (null = sin detalle)
+  const celdas = function(x, prefijo, etqDet){
+    const c = cartCifras(x);
+    return COLS.map(function(col){
+      const v = c[col.c];
+      const extra = col.tot ? "tot" : "";
+      if (col.c === "neto") return '<td class="dif ' + (v < 0 ? "r" : v > 0 ? "v" : "") + '">' + cartNeto(v) + "</td>";
+      if (!col.det || !v || !prefijo) return celdaNum(v, extra);
+      const id = prefijo + "|" + col.c;
+      DET_CART[id] = { lista: cartLista(x, col.c), etiqueta: etqDet + " · " + CART_TITULO[col.c] };
+      return '<td class="' + (extra + " clicable").trim() + (DET_SEL === id ? " on" : "") + '" data-det="' + repEsc(id) + '">' + num(v) + "</td>";
+    }).join("");
+  };
+
+  let cuerpo = "";
+  periodos.slice().reverse().forEach(function(p){
+    cuerpo += "<tr" + (p.k === pSel.k ? ' class="cart-sel"' : "") + '><td class="clicable" data-cart-sel="' + p.k + '" title="ver este periodo en las tarjetas y en el desglose">' +
+      repEsc(p.largo) + (p.enCurso ? " · en curso" : "") + "</td>" + celdas(ag.acc[p.k], "cart|" + p.k, p.largo) + "</tr>";
+  });
+  const totPer = cartSuma(periodos.map(function(p){ return ag.acc[p.k]; }));
+  cuerpo += '<tr class="total"><td>Total ' + periodos.length + " " + (mes ? "meses" : "semanas") + "</td>" +
+    celdas(totPer, "cart|__tot__", "Total de los " + periodos.length + " periodos") + "</tr>";
+
+  const notas = [];
+  if (hayOtros) notas.push("* incluye " + num(CANC.otros) + " cancelación(es) de la pestaña cuyo TIPO CANCELACION no dice voluntaria ni involuntaria");
+  if (CANC.estado === "ok" && CANC.sinFecha) notas.push(num(CANC.sinFecha) + " cancelación(es) sin SEMANA BAJA ni FECHA BAJA no entran en ningún periodo");
+  if (CANC.estado === "ok") notas.push("CLIENTES CANCELADOS trae " + num(CANC.filas.length) + " cuenta(s)" +
+    (mes ? "; el mes sale de FECHA BAJA" : "; la semana sale de SEMANA BAJA (si viene vacía, de FECHA BAJA)"));
+  notas.push("Ventas: todas las que tienen fecha de validación, digan lo que digan en la columna J. Instalaciones: con la regla de instalación de Ajustes, igual que Semanal y Mensual");
+  notas.push("Toca un periodo para verlo en las tarjetas y en el desglose; toca una cifra de cancelaciones para ver las cuentas");
+
+  const detSel = DET_SEL && DET_CART[DET_SEL] ? DET_SEL : "";
+  let html = controles + resumen +
+    '<section class="panel"><h2>Cartera · por ' + unidad + ' <span class="sub">del más reciente al más viejo</span></h2>' +
+    '<div class="scroll"><table class="compacta">' + encabezado(mes ? "Mes" : "Semana") + "<tbody>" + cuerpo + "</tbody></table></div>" +
+    '<div class="leyenda">' + notas.join(" · ") + "</div></section>";
+  if (detSel.indexOf("cart|") === 0) html += detalleCarteraHtml(detSel);
+
+  // ---- desglose del periodo elegido ----
+  if (CART.desglose){
+    const g = ag.grp[pSel.k];
+    const grupos = Object.keys(g).sort(function(x, y){
+      const cx = cartCifras(g[x]), cy = cartCifras(g[y]);
+      return (cy.ins + cy.ct) - (cx.ins + cx.ct) || x.localeCompare(y, "es");
+    });
+    let cg = "";
+    grupos.forEach(function(nom){
+      cg += "<tr><td>" + repEsc(nom) + "</td>" + celdas(g[nom], "cartg|" + nom, nom + " · " + pSel.largo) + "</tr>";
+    });
+    cg += '<tr class="total"><td>Total</td>' + celdas(ag.acc[pSel.k], null, "") + "</tr>";
+    const nomG = CART.desglose === "cluster" ? "Cluster" : "Municipio";
+    html += '<section class="panel"><h2>Cartera · por ' + nomG.toLowerCase() + ' <span class="sub">' + repEsc(pSel.largo) +
+      (pSel.enCurso ? " (en curso)" : "") + "</span></h2>" +
+      (grupos.length
+        ? '<div class="scroll"><table class="compacta">' + encabezado(nomG) + "<tbody>" + cg + "</tbody></table></div>"
+        : '<div class="aviso">Sin movimientos en ese periodo.</div>') + "</section>";
+    if (detSel.indexOf("cartg|") === 0) html += detalleCarteraHtml(detSel);
+  }
+  return html;
+}
+
+const CART_TITULO = { ve:"voluntarias early churn", vg:"voluntarias churn general", vt:"voluntarias",
+  ie:"involuntarias early churn", ig:"involuntarias churn general", it:"involuntarias", ct:"todas las cancelaciones" };
+
+function detalleCarteraHtml(id){
+  const info = DET_CART[id];
+  if (!info) return "";
+  const f = function(d){ return d ? fCorta(d) : "—"; };
+  const lista = info.lista.slice().sort(function(a, b){ return ((b.fBaja || 0) - (a.fBaja || 0)) || String(a.cuenta).localeCompare(String(b.cuenta)); });
+  return '<section class="panel detalle"><h2>Detalle · cancelaciones <span class="sub">' + repEsc(info.etiqueta) + " · " + lista.length +
+    " cuenta(s) · toca otra cifra para cambiar, o la misma para cerrar</span></h2>" +
+    '<div class="scroll"><table class="compacta"><thead><tr>' +
+    "<th>Cuenta</th><th>Fecha baja</th><th>Semana baja</th><th>Tipo cancelación</th><th>Tipo churn</th><th>Meses vida</th>" +
+    "<th>Motivo</th><th>Sub motivo</th><th>Cluster</th><th>Municipio</th><th>Canal</th><th>Plan</th><th>Vendedor</th><th>Fecha activación</th>" +
+    "</tr></thead><tbody>" +
+    lista.map(function(c){
+      const vida = Number(c.vida);
+      return "<tr><td>" + repEsc(c.cuenta || "—") + "</td><td>" + f(c.fBaja) + "</td><td>" + (c.sem ? etiquetaSemana(c.sem) : "—") + "</td>" +
+        "<td>" + repEsc(c.tipoTxt || "—") + "</td><td>" + repEsc(c.churnTxt || "—") + "</td>" +
+        "<td>" + (c.vida !== "" && isFinite(vida) ? vida.toFixed(1) : repEsc(c.vida || "—")) + "</td>" +
+        '<td class="envuelve">' + repEsc(c.motivo || "—") + '</td><td class="envuelve">' + repEsc(c.sub || "—") + "</td>" +
+        "<td>" + repEsc(c.cluster || "—") + "</td><td>" + repEsc(municipioDe({ cluster:c.cluster })) + "</td>" +
+        "<td>" + repEsc(c.canal || "—") + "</td><td>" + repEsc(c.plan || "—") + '</td><td class="envuelve">' + repEsc(c.vendedor || "—") + "</td>" +
+        "<td>" + f(c.fAct) + "</td></tr>";
+    }).join("") + "</tbody></table></div></section>";
+}
+
+// controles de la vista (se vuelven a enganchar en cada pintar, porque el HTML se rehace)
+function activarCartera(){
+  const cambia = function(id, fn){
+    const e = el(id);
+    if (e) e.addEventListener("change", function(){
+      fn(e.value);
+      if (DET_SEL && DET_SEL.indexOf("cart") === 0) DET_SEL = "";
+      pintar();
+    });
+  };
+  cambia("cartPeriodo", function(v){
+    CART.periodo = v === "mes" ? "mes" : "semana";
+    CART.n = 12;
+    CART.sel = "";
+  });
+  cambia("cartN", function(v){ CART.n = Number(v) || 12; });
+  cambia("cartSel", function(v){ CART.sel = v; });
+  cambia("cartMuni", function(v){
+    CART.municipio = v;
+    // si el cluster elegido no es de ese municipio, se suelta
+    if (v && CART.cluster && municipioDe({ cluster:CART.cluster }) !== v){ CART.cluster = ""; CART.clusterEtq = ""; }
+  });
+  cambia("cartCluster", function(v){ CART.cluster = v; CART.clusterEtq = v; });
+  cambia("cartDesglose", function(v){ CART.desglose = v; });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-cart-sel]"), function(td){
+    td.addEventListener("click", function(){
+      CART.sel = td.getAttribute("data-cart-sel");
+      if (DET_SEL && DET_SEL.indexOf("cartg|") === 0) DET_SEL = "";
+      pintar();
+    });
+  });
+}
+
 /* ---------- Resumen ejecutivo: gráficas de Semanal, Mensual, Últimos 30 días y Vend X Eventos ----------
    Un solo panel arriba de las tablas, con lo que un comité lee de un vistazo: cifra
    principal contra el periodo anterior, tendencia, meta y quién va arriba o abajo. Las
@@ -11330,6 +11812,11 @@ function pintar(){
   } else if (VISTA === "nppf"){
     if (NPPF.estado === "sin cargar" && !CARGANDO_NPPF) cargarNppf();
     html = nppfHtml();
+  } else if (VISTA === "cartera"){
+    if (CANC.estado === "sin cargar" && !CARGANDO_CANC) cargarCancelados();
+    // el municipio sale de cruzar el cluster contra Clusters Colonias
+    if (GEO.estado === "sin cargar") cargarGeocercas(true);
+    html = carteraHtml();
   } else if (VISTA === "dias30"){
     if (OSPI.estado === "sin cargar" && !CARGANDO_OSPI) cargarOsPorInstalar();
     if (SEG_TODOS.estado === "sin cargar") cargarSeguimientoTodos();
@@ -11415,6 +11902,7 @@ function pintar(){
 
   el("salida").innerHTML = html;
   rsActivar();
+  if (VISTA === "cartera") activarCartera();
   if (VISTA === "reporte") activarReporte();
   scrollPegadoPorTitulo("Cuentas duplicadas");
   scrollPegadoPorTitulo("Validaciones pendientes por instalar");
@@ -11481,6 +11969,8 @@ function pintar(){
   });
   const campos = esVistaOrdenes()
     ? ["orddiasem"]
+    : VISTA === "cartera"
+    ? []   // Cartera no usa los filtros de "Qué quieres ver"
     : VISTA === "nppf"
     ? ["director","lider","coach","canal","plan","mes"]
     : ["director","lider","coach","canal","plan","mes", VISTA === "mes" ? "diames" : "diasem"];
@@ -11502,6 +11992,9 @@ function pintar(){
     ? "Vend X Eventos"
     : VISTA === "nppf"
     ? "NPPF · No pagó primer factura"
+    : VISTA === "cartera"
+    ? "Cartera · " + (CART.periodo === "mes" ? "mensual" : "semanal") +
+      (CART.cluster ? " · cluster " + (CART.clusterEtq || CART.cluster) : "") + (CART.municipio ? " · municipio " + CART.municipio : "")
     : VISTA === "dias30"
     ? "Últimos 30 días"
     : VISTA === "mes"
@@ -11950,7 +12443,8 @@ function ajustaCajasDia(){
   });
   // Atención de órdenes no usa nada de los filtros de venta: lleva su propio panel
   el("cajaOrdenesFiltros").classList.toggle("oculto", !esOrdenes);
-  el("panelConsulta").classList.toggle("oculto", esOrdenes || VISTA === "reporte");
+  // Cartera trae sus propios controles (periodo, cluster y municipio) dentro de la vista
+  el("panelConsulta").classList.toggle("oculto", esOrdenes || VISTA === "reporte" || VISTA === "cartera");
   // Reporte comercial: trae sus propios controles, se imprime solo, y su botón del menú
   // lateral es para Director y líderes
   document.body.classList.toggle("vista-reporte", VISTA === "reporte");
@@ -11971,6 +12465,7 @@ function ajustaCajasDia(){
   el("panelAjustes").classList.toggle("oculto", !(vePermiso && esAjustes));
   el("panelCargaBase").classList.toggle("oculto", !(puedeCargarBase() && esAjustes));
   el("panelCargaNppf").classList.toggle("oculto", !(puedeCargarBase() && esAjustes));
+  el("panelCargaCancelados").classList.toggle("oculto", !(puedeCargarBase() && esAjustes));
   el("panelCargaDatos").classList.toggle("oculto", !(puedeCargarDatos() && esAjustes));
   el("panelDescargaTec").classList.toggle("oculto", !(puedeDescargarTec() && esAjustes));
   el("panelCargaOspi").classList.toggle("oculto", !(puedeCargarOsPorInstalar() && esAjustes));
@@ -12173,6 +12668,7 @@ el("btnRevisar").addEventListener("click", revisarCruce);
 el("btnRevisarEq").addEventListener("click", revisarEquipos);
 el("btnSubirBase").addEventListener("click", subirBaseDatos);
 el("btnSubirNppf").addEventListener("click", subirNppf);
+el("btnSubirCancelados").addEventListener("click", subirCancelados);
 el("btnSubirVentaTecnicoNuevo").addEventListener("click", subirVentaTecnicoNuevo);
 el("btnSubirVentaTecnico").addEventListener("click", subirVentaTecnico);
 el("btnSubirOsPorInstalar").addEventListener("click", subirOsPorInstalar);
@@ -12302,6 +12798,9 @@ function puedeVerNppf(){
   if (esGerenteOperaciones()) return false;   // Gerente de Operaciones y de Servicio a Domicilio: sin NPPF
   return PERFIL.alcance === "lider" || PERFIL.alcance === "tecnico" || esCobranza() || puestoEs("GERENTE", "DIRECTOR DISTRITAL");
 }
+
+// Cartera (ventas, instalaciones y cancelaciones): los mismos que suben la base
+function puedeVerCartera(){ return puedeCargarBase(); }
 
 // subir información nueva a BASE DE DATOS: Director Distrital o el número 65068028
 // (el Apps Script vuelve a checar lo mismo antes de escribir o borrar nada)
@@ -12516,6 +13015,11 @@ function abrirApp(){
   if (!puedeVerNppf()){
     const bNppf = document.querySelector('[data-vista="nppf"]');
     if (bNppf){ bNppf.style.display = "none"; bNppf.classList.remove("on"); }
+  }
+  // Cartera: por ahora solo Director Distrital (y el número 65068028)
+  if (!puedeVerCartera()){
+    const bCart = document.querySelector('[data-vista="cartera"]');
+    if (bCart){ bCart.style.display = "none"; bCart.classList.remove("on"); }
   }
 
   // el botón/vista "ajustes" se maneja aparte con puedeEntrarAjustes(), no con la
