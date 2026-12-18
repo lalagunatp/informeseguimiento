@@ -10778,7 +10778,7 @@ let CANC = { estado:"sin cargar", filas:[], otros:0, sinFecha:0, orden:"" };
 let CARGANDO_CANC = false;
 // periodo: semana | mes · n: cuántos periodos · sel: periodo de las tarjetas ("" = el más reciente)
 // cluster: llave del cluster ("" = todos) · municipio ("" = todos) · desglose: municipio | cluster | ""
-const CART = { periodo:"semana", n:12, sel:"", cluster:"", clusterEtq:"", municipio:"", desglose:"municipio" };
+const CART = { periodo:"semana", n:12, sel:"", cluster:"", clusterEtq:"", municipio:"", desglose:"" };
 let DET_CART = {};
 
 // "202601" (o 202601 como número) -> "2026-01", la misma clave de semana que usa la app
@@ -11024,8 +11024,6 @@ function carteraHtml(){
       municipios.map(function(m){ return opt(m, m, m === CART.municipio); }).join("") + "</select></label>" +
     '<label class="campo">Cluster<select id="cartCluster">' + opt("", "Todos", !CART.cluster) +
       listaCl.map(function(k){ return opt(k, k, k === CART.cluster); }).join("") + "</select></label>" +
-    '<label class="campo">Agrupar por<select id="cartDesglose">' + opt("municipio", "Municipio", CART.desglose === "municipio") +
-      opt("cluster", "Cluster", CART.desglose === "cluster") + opt("", "Solo total plaza", !CART.desglose) + "</select></label>" +
     "</div>" +
     (CANC.estado !== "ok" ? '<div class="aviso error">No hay cancelaciones: ' + repEsc(CANC.estado) + ". Ventas e instalaciones sí salen.</div>" : "") +
     "</section>";
@@ -11051,7 +11049,7 @@ function carteraHtml(){
     tile("Instalaciones", "ins", "por fecha de activación" + (b ? " · " + pAnt.corto + " <b>" + rsN(b.ins) + "</b>" : ""), false) +
     tile("Cancelaciones voluntarias", "vt", "early churn <b>" + rsN(a.ve) + "</b> · churn general <b>" + rsN(a.vg) + "</b>", true) +
     tile("Cancelaciones involuntarias", "it", "early churn <b>" + rsN(a.ie) + "</b> · churn general <b>" + rsN(a.ig) + "</b>", true) +
-    '<div class="rs-tile"><span class="rs-lb">Crecimiento neto · ' + repEsc(pSel.corto) + "</span>" +
+    '<div class="rs-tile"><span class="rs-lb">Adiciones netas · ' + repEsc(pSel.corto) + "</span>" +
       '<div class="rs-val"><b style="color:' + (a.neto < 0 ? "var(--r-tx)" : "var(--v-tx)") + '">' + cartNeto(a.neto) + "</b>" +
       (b ? '<span class="rs-delta">' + pAnt.corto + ": " + cartNeto(b.neto) + "</span>" : "") + "</div>" +
       '<div class="rs-sub">instalaciones <b>' + rsN(a.ins) + "</b> − cancelaciones <b>" + rsN(a.ct) + "</b>" +
@@ -11072,95 +11070,56 @@ function carteraHtml(){
   const bloqueChurn = rsBloque("Early churn vs churn general", "todas las cancelaciones", "",
     apiladas("ce", "cg", "Early churn", "Churn general") + rsLeyenda([["Early churn", "var(--rs-s1)"], ["Churn general", "var(--rs-s2)"]]));
 
-  let rank = "";
-  if (CART.desglose){
-    const g = ag.grp[pSel.k];
-    const filasRk = Object.keys(g).map(function(nom){ const c = cartCifras(g[nom]); return { nom:nom, c:c }; })
-      .filter(function(x){ return x.c.ct; })
-      .sort(function(x, y){ return (y.c.ct - x.c.ct) || x.nom.localeCompare(y.nom, "es"); })
-      .map(function(x){
-        return { etq:x.nom, v:x.c.ct, txt:"<b>" + rsN(x.c.ct) + "</b> · vol " + rsN(x.c.vt) + " · invol " + rsN(x.c.it),
-                 tip:x.nom + " · " + pSel.largo + "\nVoluntarias: " + rsN(x.c.vt) + "\nInvoluntarias: " + rsN(x.c.it) +
-                   "\nEarly churn: " + rsN(x.c.ce) + "\nChurn general: " + rsN(x.c.cg) + "\nInstalaciones: " + rsN(x.c.ins) };
-      });
-    rank = rsBloque("Cancelaciones por " + (CART.desglose === "cluster" ? "cluster" : "municipio") + " · " + pSel.corto, "de mayor a menor", "",
-      filasRk.length ? rsRanking(filasRk) : '<p class="rs-nota">Sin cancelaciones en ese periodo.</p>');
-  }
-  const resumen = rsPanel(pSel.largo + (pSel.enCurso ? " · en curso, todavía puede cambiar" : "") + " · tendencia de " + periodos.length + " " + (mes ? "mes(es)" : "semana(s)"),
-    '<div class="rs-tiles">' + tiles + "</div>" + '<div class="rs-dos">' + bloqueTipo + bloqueChurn + "</div>" + rank);
+  const filtro = CART.municipio || CART.cluster
+    ? [CART.municipio ? "municipio " + CART.municipio : "", CART.cluster ? "cluster " + CART.cluster : ""].filter(Boolean).join(" · ")
+    : "total plaza";
+  const resumen = rsPanel(pSel.largo + (pSel.enCurso ? " · en curso, todavía puede cambiar" : "") + " · " + filtro + " · tendencia de " + periodos.length + " " + (mes ? "mes(es)" : "semana(s)"),
+    '<div class="rs-tiles">' + tiles + "</div>" + '<div class="rs-dos">' + bloqueTipo + bloqueChurn + "</div>");
 
-  // ---- tablas, una por métrica (como Mensual): grupos en renglones, periodos en columnas ----
-  const grupos = [];
-  if (CART.desglose){
-    const peso = {};
-    periodos.forEach(function(p){
-      Object.keys(ag.grp[p.k]).forEach(function(g){
-        const c = cartCifras(ag.grp[p.k][g]);
-        peso[g] = (peso[g] || 0) + c.vta + c.ins + c.ct;
-      });
-    });
-    Object.keys(peso).sort(function(x, y){ return (peso[y] - peso[x]) || x.localeCompare(y, "es"); }).forEach(function(g){ grupos.push(g); });
-  }
-  const nomGrupo = CART.desglose === "cluster" ? "Cluster" : (CART.desglose === "municipio" ? "Municipio" : "Plaza");
-  // cubeta de un grupo (null = total) en un periodo (null = todos los periodos)
-  const cubeta = function(g, k){
-    if (k === null) return cartSuma(periodos.map(function(p){ return cubeta(g, p.k); }));
-    if (g === null) return ag.acc[k];
-    return ag.grp[k][g] || cartNuevo();
-  };
-  const enc = "<thead><tr><th>" + nomGrupo + "</th>" + periodos.map(function(p){ return "<th>" + etq(p) + "</th>"; }).join("") +
-    '<th class="tot">Total</th></tr></thead>';
+  // ---- la tabla: métricas en renglones, periodos en columnas; municipio y cluster solo filtran ----
+  // cubeta de un periodo (null = la suma de todos los periodos de la tabla)
+  const cubeta = function(k){ return k === null ? cartSuma(periodos.map(function(p){ return ag.acc[p.k]; })) : ag.acc[k]; };
+  const enc = "<thead><tr><th></th>" + periodos.map(function(p){
+    return '<th title="' + repEsc(p.largo + (p.enCurso ? " (en curso)" : "")) + '">' + etq(p) + "</th>";
+  }).join("") + '<th class="tot">Total</th></tr></thead>';
 
   // celda: col = campo de cartCifras; las de cancelaciones abren el detalle de las cuentas
-  const celda = function(g, k, col, extra, rotulo){
-    const x = cubeta(g, k);
+  const celda = function(k, col){
+    const x = cubeta(k);
     const v = cartCifras(x)[col];
-    const cls = ((k === null ? "tot " : "") + (extra || "")).trim();
+    const cls = k === null ? "tot" : "";
     if (col === "neto") return '<td class="dif ' + (v < 0 ? "r" : v > 0 ? "v" : "") + (k === null ? " tot" : "") + '">' + cartNeto(v) + "</td>";
     if (!CART_TITULO[col] || !v) return celdaNum(v, cls);
-    const id = "cart|" + (g === null ? "__tot__" : g) + "|" + (k === null ? "__tot__" : k) + "|" + col;
+    const id = "cart|" + (k === null ? "__tot__" : k) + "|" + col;
     const per = k === null ? "Total de los " + periodos.length + " periodos" : periodos.find(function(p){ return p.k === k; }).largo;
-    DET_CART[id] = { lista: cartLista(x, col), etiqueta: (rotulo || (g === null ? "Total plaza" : g)) + " · " + per + " · " + CART_TITULO[col] };
+    DET_CART[id] = { lista: cartLista(x, col), etiqueta: filtro + " · " + per + " · " + CART_TITULO[col] };
     return '<td class="' + (cls + " clicable").trim() + (DET_SEL === id ? " on" : "") + '" data-det="' + repEsc(id) + '">' + num(v) + "</td>";
   };
-  const renglon = function(g, col, rotulo, clase){
-    return "<tr" + (clase ? ' class="' + clase + '"' : "") + "><td>" + repEsc(rotulo) + "</td>" +
-      periodos.map(function(p){ return celda(g, p.k, col); }).join("") + celda(g, null, col) + "</tr>";
+  const renglon = function(col, rotulo, clase){
+    return "<tr" + (clase ? ' class="' + clase + '"' : "") + "><td>" + rotulo + "</td>" +
+      periodos.map(function(p){ return celda(p.k, col); }).join("") + celda(null, col) + "</tr>";
   };
-  // hijos: [[col, rótulo]] que se abren debajo de cada grupo (early churn / churn general)
-  const tabla = function(col, hijos){
-    let filas = "";
-    grupos.forEach(function(g){
-      filas += renglon(g, col, g);
-      (hijos || []).forEach(function(h){ filas += renglon(g, h[0], h[1], "hijo"); });
-    });
-    filas += renglon(null, col, "Total", "total");
-    if (!grupos.length || hijos) (hijos || []).forEach(function(h){ filas += renglon(null, h[0], h[1], "hijo"); });
-    return '<div class="scroll"><table class="compacta">' + enc + "<tbody>" + filas + "</tbody></table></div>";
-  };
-  const panel = function(titulo, nota, cuerpo, cols){
-    let h = '<section class="panel"><h2>' + titulo + " " + sufijo + ' <span class="sub">' + nota + "</span></h2>" + cuerpo + "</section>";
-    const detCol = DET_SEL && DET_CART[DET_SEL] ? DET_SEL.slice(DET_SEL.lastIndexOf("|") + 1) : "";
-    if (detCol && cols.indexOf(detCol) >= 0) h += detalleCarteraHtml(DET_SEL);
-    return h;
-  };
-  const hijosChurn = function(e, g){ return [[e, "· early churn"], [g, "· churn general"]]; };
+  const filas =
+    renglon("vta", "VENTAS") +
+    renglon("ins", "INSTALACIONES") +
+    renglon("vt", "CANCELACIONES VOLUNTARIAS") +
+    renglon("ve", "· early churn", "hijo") + renglon("vg", "· churn general", "hijo") +
+    renglon("it", "CANCELACIONES INVOLUNTARIAS") +
+    renglon("ie", "· early churn", "hijo") + renglon("ig", "· churn general", "hijo") +
+    renglon("neto", "ADICIONES NETAS", "total");
 
   let html = controles + resumen +
-    panel("VENTAS VALIDADAS", "todas las que tienen fecha de validación (columna E), digan lo que digan en la columna J", tabla("vta"), []) +
-    panel("INSTALACIONES", "por fecha de activación (columna F), con la regla de instalación de Ajustes", tabla("ins"), []) +
-    panel("CANCELACIONES VOLUNTARIAS", "CLIENTES CANCELADOS · " + (mes ? "mes de FECHA BAJA" : "SEMANA BAJA") + " · debajo de cada " + nomGrupo.toLowerCase() +
-      " su early churn y churn general · toca una cifra para ver las cuentas", tabla("vt", hijosChurn("ve", "vg")), ["vt", "ve", "vg"]) +
-    panel("CANCELACIONES INVOLUNTARIAS", "CLIENTES CANCELADOS · " + (mes ? "mes de FECHA BAJA" : "SEMANA BAJA") + " · toca una cifra para ver las cuentas",
-      tabla("it", hijosChurn("ie", "ig")), ["it", "ie", "ig"]) +
-    panel("TOTAL CANCELACIONES", "voluntarias + involuntarias" + (CANC.otros ? " + " + num(CANC.otros) + " de otro tipo en toda la pestaña" : "") +
-      " · early churn y churn general de las dos", tabla("ct", hijosChurn("ce", "cg")), ["ct", "ce", "cg"]) +
-    panel("CRECIMIENTO NETO", "instalaciones − cancelaciones", tabla("neto"), []);
+    '<section class="panel"><h2>CARTERA ' + sufijo + ' <span class="sub">' + repEsc(filtro) +
+      " · ventas = todas las validadas (columna E) · instalaciones = fecha de activación (columna F) · cancelaciones = CLIENTES CANCELADOS por " +
+      (mes ? "mes de FECHA BAJA" : "SEMANA BAJA") + " · adiciones netas = instalaciones − cancelaciones · toca una cancelación para ver las cuentas</span></h2>" +
+      '<div class="scroll"><table class="compacta">' + enc + "<tbody>" + filas + "</tbody></table></div></section>";
+  if (DET_SEL && DET_CART[DET_SEL]) html += detalleCarteraHtml(DET_SEL);
 
   const notas = [];
   if (hayEnCurso) notas.push("* " + unidad + " en curso, va parcial");
   if (CANC.estado === "ok"){
     notas.push("CLIENTES CANCELADOS trae " + num(CANC.filas.length) + " cuenta(s)");
+    if (CANC.otros) notas.push(num(CANC.otros) + " con un TIPO CANCELACION que no es voluntaria ni involuntaria: restan en adiciones netas pero no salen en ninguno de los dos renglones");
     if (CANC.sinFecha) notas.push(num(CANC.sinFecha) + " sin SEMANA BAJA ni FECHA BAJA no entran en ningún periodo");
   }
   html += '<div class="leyenda">' + notas.join(" · ") + ".</div>";
@@ -11217,7 +11176,6 @@ function activarCartera(){
     if (v && CART.cluster && municipioDe({ cluster:CART.cluster }) !== v){ CART.cluster = ""; CART.clusterEtq = ""; }
   });
   cambia("cartCluster", function(v){ CART.cluster = v; CART.clusterEtq = v; });
-  cambia("cartDesglose", function(v){ CART.desglose = v; });
 }
 
 /* ---------- Resumen ejecutivo: gráficas de Semanal, Mensual, Últimos 30 días y Vend X Eventos ----------
