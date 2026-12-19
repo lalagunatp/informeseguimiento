@@ -10784,7 +10784,7 @@ let CANC = { estado:"sin cargar", filas:[], otros:0, sinFecha:0, orden:"" };
 let CARGANDO_CANC = false;
 // periodo: semana | mes · n: cuántos periodos · sel: periodo de las tarjetas ("" = el más reciente)
 // cluster: llave del cluster ("" = todos) · municipio ("" = todos) · desglose: municipio | cluster | ""
-const CART = { periodo:"semana", n:12, anio:"", sel:"", cluster:"", clusterEtq:"", municipio:"", desglose:"" };
+const CART = { periodo:"semana", n:12, anio:"", mes:"", sel:"", cluster:"", clusterEtq:"", municipio:"", desglose:"" };
 let DET_CART = {};
 
 // "202601" (o 202601 como número) -> "2026-01", la misma clave de semana que usa la app
@@ -10914,7 +10914,15 @@ function cartPeriodos(){
                      largo:"Semana " + etiquetaSemana(k) + " · " + repFecha(l) + " al " + repFecha(dom) });
       });
     }
-    return lista;
+    if (!CART.mes) return lista;
+    // con un mes elegido: ese mes, o sus semanas (una semana es del mes en que cae su jueves,
+    // la misma regla ISO que decide su año, para que ninguna semana cuente en dos meses)
+    const mm = Number(CART.mes);
+    return lista.filter(function(p){
+      if (CART.periodo === "mes") return Number(p.k.split("-")[1]) === mm;
+      const l = lunesDe(p.k);
+      return new Date(l.getFullYear(), l.getMonth(), l.getDate() + 3).getMonth() + 1 === mm;
+    });
   }
   if (CART.periodo === "mes"){
     for (let i = CART.n - 1; i >= 0; i--){
@@ -11015,7 +11023,10 @@ function carteraHtml(){
     el("cartSubtit").textContent = "";
     return '<section class="panel"><h2>' + tit + '</h2><div class="aviso">Leyendo la pestaña CLIENTES CANCELADOS…</div></section>';
   }
-  const periodos = cartPeriodos();
+  let periodos = cartPeriodos();
+  // p. ej. el 1 de enero, antes de que empiece la semana 1 del año: se suelta el mes y luego el año
+  if (!periodos.length && CART.mes){ CART.mes = ""; periodos = cartPeriodos(); }
+  if (!periodos.length){ CART.anio = ""; periodos = cartPeriodos(); }
   if (!periodos.some(function(p){ return p.k === CART.sel; })) CART.sel = periodos[periodos.length - 1].k;
   const iSel = periodos.findIndex(function(p){ return p.k === CART.sel; });
   const pSel = periodos[iSel], pAnt = iSel > 0 ? periodos[iSel - 1] : null;
@@ -11054,6 +11065,10 @@ function carteraHtml(){
     '<label class="campo">Periodo<select id="cartPeriodo">' + opt("semana", "Semanal", !mes) + opt("mes", "Mensual", mes) + "</select></label>" +
     '<label class="campo">Año<select id="cartAnio">' + opt("", "Últimos periodos (hasta hoy)", !CART.anio) +
       listaAnios.map(function(y){ return opt(String(y), String(y), String(y) === CART.anio); }).join("") + "</select></label>" +
+    // Mes: el año en curso solo ofrece hasta el mes actual; sin año elegido, toma el año en curso
+    '<label class="campo">Mes<select id="cartMes">' + opt("", "Todos", !CART.mes) +
+      NOMBRE_MES.slice(0, (!CART.anio || Number(CART.anio) === new Date().getFullYear()) ? new Date().getMonth() + 1 : 12)
+        .map(function(nm, i){ const v = String(i + 1); return opt(v, nm.charAt(0).toUpperCase() + nm.slice(1), v === CART.mes); }).join("") + "</select></label>" +
     (CART.anio ? "" : '<label class="campo">Cuántos periodos<select id="cartN">' + opcN.map(function(n){ return opt(String(n), n + (mes ? " meses" : " semanas"), n === CART.n); }).join("") + "</select></label>") +
     '<label class="campo">Resumen de<select id="cartSel">' + periodos.slice().reverse().map(function(p){
       return opt(p.k, p.largo + (p.enCurso ? " (en curso)" : ""), p.k === CART.sel);
@@ -11228,7 +11243,16 @@ function activarCartera(){
     CART.n = 12;
     CART.sel = "";
   });
-  cambia("cartAnio", function(v){ CART.anio = v; CART.sel = ""; });
+  cambia("cartAnio", function(v){
+    CART.anio = v; CART.sel = "";
+    // sin año no hay mes; y en el año en curso no puede quedar un mes que todavía no llega
+    if (!v) CART.mes = "";
+    else if (Number(v) === new Date().getFullYear() && Number(CART.mes) > new Date().getMonth() + 1) CART.mes = "";
+  });
+  cambia("cartMes", function(v){
+    CART.mes = v; CART.sel = "";
+    if (v && !CART.anio) CART.anio = String(new Date().getFullYear());
+  });
   cambia("cartN", function(v){ CART.n = Number(v) || 12; });
   cambia("cartSel", function(v){ CART.sel = v; });
   cambia("cartMuni", function(v){
