@@ -10767,8 +10767,8 @@ function detalleNppfHtml(){
 }
 
 /* ---------- CARTERA: ventas, instalaciones y cancelaciones por semana o por mes ----------
-   Ventas = TODAS las validadas (fecha de validación, columna E de BASE DE DATOS, sin
-   importar lo que diga la columna J). Instalaciones = fecha de activación (columna F),
+   Ventas = fecha de validación (columna E de BASE DE DATOS) solo de los renglones cuya
+   columna K (ESTATUS) dice "Validada", sin importar la columna J. Instalaciones = fecha de activación (columna F),
    con la misma regla de instalación de Semanal. Cancelaciones = pestaña CLIENTES
    CANCELADOS: voluntaria / involuntaria sale de TIPO CANCELACION (K), early churn /
    churn general de TIPO CHURN (L); la semana es SEMANA BAJA (M, "202601") y el mes sale
@@ -10925,7 +10925,7 @@ function cartAgregar(periodos){
   };
   FILAS.forEach(function(f){
     if (!cartCumple(f.cluster)) return;
-    if (f.fVal){
+    if (f.fVal && normaliza(f.estatus) === "VALIDADA"){
       const k = fn(f.fVal);
       if (enLista[k]) caja(k, f.cluster).forEach(function(c){ c.vta++; });
     }
@@ -11110,7 +11110,7 @@ function carteraHtml(){
 
   let html = controles + resumen +
     '<section class="panel"><h2>CARTERA ' + sufijo + ' <span class="sub">' + repEsc(filtro) +
-      " · ventas = todas las validadas (columna E) · instalaciones = fecha de activación (columna F) · cancelaciones = CLIENTES CANCELADOS por " +
+      " · ventas = fecha de validación (columna E) con ESTATUS Validada (columna K) · instalaciones = fecha de activación (columna F) · cancelaciones = CLIENTES CANCELADOS por " +
       (mes ? "mes de FECHA BAJA" : "SEMANA BAJA") + " · adiciones netas = instalaciones − cancelaciones · toca una cancelación para ver las cuentas</span></h2>" +
       '<div class="scroll"><table class="compacta">' + enc + "<tbody>" + filas + "</tbody></table></div></section>";
   if (DET_SEL && DET_CART[DET_SEL]) html += detalleCarteraHtml(DET_SEL);
