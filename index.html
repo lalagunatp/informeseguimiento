@@ -11103,16 +11103,40 @@ function carteraHtml(){
     renglon("vta", "VENTAS") +
     renglon("ins", "INSTALACIONES") +
     renglon("vt", "CANCELACIONES VOLUNTARIAS") +
-    renglon("ve", "· early churn", "hijo") + renglon("vg", "· churn general", "hijo") +
     renglon("it", "CANCELACIONES INVOLUNTARIAS") +
-    renglon("ie", "· early churn", "hijo") + renglon("ig", "· churn general", "hijo") +
     renglon("neto", "ADICIONES NETAS", "total");
+
+  // ---- tabla aparte: early churn vs churn general, y qué parte de las bajas es early churn ----
+  // % early churn = early ÷ (early + general); el color compara cada periodo contra el % del total
+  // de la tabla: más de 1 punto arriba = rojo, más de 1 abajo = verde, en medio = ámbar
+  const pctEarly = function(c){ const t = c.ce + c.cg; return t ? c.ce / t : null; };
+  const pRef = pctEarly(cartCifras(cubeta(null)));
+  const celdaPct = function(k){
+    const c = cartCifras(cubeta(k)), p = pctEarly(c);
+    if (p === null) return '<td class="cero' + (k === null ? " tot" : "") + '">—</td>';
+    const txt = (Math.round(p * 1000) / 10).toFixed(1) + "%";
+    const tip = "early churn " + rsN(c.ce) + " de " + rsN(c.ce + c.cg) + " cancelaciones voluntarias e involuntarias";
+    if (k === null) return '<td class="dif tot" title="' + repEsc(tip) + '">' + txt + "</td>";
+    const d = p - pRef;
+    return '<td class="dif ' + (d > 0.01 ? "r" : d < -0.01 ? "v" : "a") + '" title="' + repEsc(tip + " · total de la tabla " +
+      (Math.round(pRef * 1000) / 10).toFixed(1) + "%") + '">' + txt + "</td>";
+  };
+  const filasChurn =
+    renglon("ce", "EARLY CHURN") +
+    renglon("ve", "· voluntarias", "hijo") + renglon("ie", "· involuntarias", "hijo") +
+    renglon("cg", "CHURN GENERAL") +
+    renglon("vg", "· voluntarias", "hijo") + renglon("ig", "· involuntarias", "hijo") +
+    '<tr class="total"><td>% EARLY CHURN</td>' + periodos.map(function(p){ return celdaPct(p.k); }).join("") + celdaPct(null) + "</tr>";
 
   let html = controles + resumen +
     '<section class="panel"><h2>CARTERA ' + sufijo + ' <span class="sub">' + repEsc(filtro) +
       " · ventas = fecha de validación (columna E) con ESTATUS Validada (columna K) · instalaciones = fecha de activación (columna F) · cancelaciones = CLIENTES CANCELADOS por " +
       (mes ? "mes de FECHA BAJA" : "SEMANA BAJA") + " · adiciones netas = instalaciones − cancelaciones · toca una cancelación para ver las cuentas</span></h2>" +
-      '<div class="scroll"><table class="compacta">' + enc + "<tbody>" + filas + "</tbody></table></div></section>";
+      '<div class="scroll"><table class="compacta">' + enc + "<tbody>" + filas + "</tbody></table></div></section>" +
+    '<section class="panel"><h2>CHURN POR TIPO ' + sufijo + ' <span class="sub">' + repEsc(filtro) +
+      " · early churn vs churn general, cada uno con sus voluntarias e involuntarias · % early churn = early ÷ (early + general); " +
+      "rojo si sube más de 1 punto sobre el total de la tabla, verde si baja más de 1, ámbar en medio · toca una cifra para ver las cuentas</span></h2>" +
+      '<div class="scroll"><table class="compacta">' + enc + "<tbody>" + filasChurn + "</tbody></table></div></section>";
   if (DET_SEL && DET_CART[DET_SEL]) html += detalleCarteraHtml(DET_SEL);
 
   const notas = [];
