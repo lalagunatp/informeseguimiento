@@ -902,6 +902,12 @@
     </div>
   </section>
 
+  <!-- Cartera: los controles se pintan desde carteraHtml() -->
+  <section class="panel oculto" id="cajaCarteraFiltros">
+    <h2>Cartera · qué quieres ver <span class="sub" id="cartSubtit"></span></h2>
+    <div class="controles" id="cartControles"></div>
+  </section>
+
   </aside>
 
   <main class="principal" id="principal">
@@ -10778,7 +10784,7 @@ let CANC = { estado:"sin cargar", filas:[], otros:0, sinFecha:0, orden:"" };
 let CARGANDO_CANC = false;
 // periodo: semana | mes · n: cuántos periodos · sel: periodo de las tarjetas ("" = el más reciente)
 // cluster: llave del cluster ("" = todos) · municipio ("" = todos) · desglose: municipio | cluster | ""
-const CART = { periodo:"semana", n:12, sel:"", cluster:"", clusterEtq:"", municipio:"", desglose:"" };
+const CART = { periodo:"semana", n:12, anio:"", sel:"", cluster:"", clusterEtq:"", municipio:"", desglose:"" };
 let DET_CART = {};
 
 // "202601" (o 202601 como número) -> "2026-01", la misma clave de semana que usa la app
@@ -10887,6 +10893,29 @@ function cartGrupo(cluster){
 function cartPeriodos(){
   const hoy = new Date();
   const lista = [];
+  // con un año elegido: todas sus semanas o meses (el año en curso, hasta hoy)
+  if (CART.anio){
+    const anio = Number(CART.anio);
+    if (CART.periodo === "mes"){
+      const ultimo = anio === hoy.getFullYear() ? hoy.getMonth() : 11;
+      for (let m = 0; m <= ultimo; m++){
+        const d = new Date(anio, m, 1), k = claveMes(d);
+        lista.push({ k:k, corto:etqMes(k), largo:NOMBRE_MES[m] + " " + anio, enCurso: k === claveMes(hoy) });
+      }
+    } else {
+      const actual = isoSemana(hoy);
+      // la semana del 28 de diciembre siempre es la última semana ISO del año
+      let k = anio === hoy.getFullYear() ? actual : isoSemana(new Date(anio, 11, 28));
+      const ks = [];
+      while (Number(k.split("-")[0]) === anio){ ks.unshift(k); k = claveAnterior(k); }
+      ks.forEach(function(k){
+        const l = lunesDe(k), dom = new Date(l.getFullYear(), l.getMonth(), l.getDate() + 6);
+        lista.push({ k:k, corto:"S" + Number(k.split("-")[1]), enCurso: k === actual,
+                     largo:"Semana " + etiquetaSemana(k) + " · " + repFecha(l) + " al " + repFecha(dom) });
+      });
+    }
+    return lista;
+  }
   if (CART.periodo === "mes"){
     for (let i = CART.n - 1; i >= 0; i--){
       const d = new Date(hoy.getFullYear(), hoy.getMonth() - i, 1);
@@ -10982,6 +11011,8 @@ function carteraHtml(){
   DET_CART = {};
   const tit = "Cartera";
   if (CANC.estado === "sin cargar" || CANC.estado === "cargando" || CARGANDO_CANC){
+    el("cartControles").innerHTML = "";
+    el("cartSubtit").textContent = "";
     return '<section class="panel"><h2>' + tit + '</h2><div class="aviso">Leyendo la pestaña CLIENTES CANCELADOS…</div></section>';
   }
   const periodos = cartPeriodos();
@@ -11012,21 +11043,26 @@ function carteraHtml(){
   const listaCl = Array.from(clusters.keys()).filter(function(k){ return !CART.municipio || clusters.get(k) === CART.municipio; })
     .sort(function(a, b){ return a.localeCompare(b, "es"); });
   const opcN = mes ? [6, 12, 24] : [8, 12, 26, 52];
-  const controles = '<section class="panel"><h2>Cartera · qué quieres ver <span class="sub">total plaza; si quieres, acota por municipio o cluster' +
-    (GEO.estado === "cargando" || GEO.estado === "sin cargar" ? " · cargando los municipios…" : (GEO.estado !== "ok" ? " · sin municipios (" + repEsc(GEO.estado) + ")" : "")) +
-    "</span></h2><div class=\"controles\">" +
+  // años con datos: ventas, instalaciones o cancelaciones
+  const anios = new Set([new Date().getFullYear()]);
+  FILAS.forEach(function(f){ if (f.fVal) anios.add(f.fVal.getFullYear()); if (f.fIns) anios.add(f.fIns.getFullYear()); });
+  CANC.filas.forEach(function(c){ if (c.mes) anios.add(Number(String(c.mes).slice(0, 4))); });
+  const listaAnios = Array.from(anios).filter(function(y){ return y > 2000 && y <= new Date().getFullYear(); }).sort(function(x, y){ return y - x; });
+  el("cartSubtit").textContent = "total plaza; si quieres, acota por año, municipio o cluster" +
+    (GEO.estado === "cargando" || GEO.estado === "sin cargar" ? " · cargando los municipios…" : (GEO.estado !== "ok" ? " · sin municipios (" + GEO.estado + ")" : ""));
+  el("cartControles").innerHTML =
     '<label class="campo">Periodo<select id="cartPeriodo">' + opt("semana", "Semanal", !mes) + opt("mes", "Mensual", mes) + "</select></label>" +
-    '<label class="campo">Cuántos periodos<select id="cartN">' + opcN.map(function(n){ return opt(String(n), n + (mes ? " meses" : " semanas"), n === CART.n); }).join("") + "</select></label>" +
+    '<label class="campo">Año<select id="cartAnio">' + opt("", "Últimos periodos (hasta hoy)", !CART.anio) +
+      listaAnios.map(function(y){ return opt(String(y), String(y), String(y) === CART.anio); }).join("") + "</select></label>" +
+    (CART.anio ? "" : '<label class="campo">Cuántos periodos<select id="cartN">' + opcN.map(function(n){ return opt(String(n), n + (mes ? " meses" : " semanas"), n === CART.n); }).join("") + "</select></label>") +
     '<label class="campo">Resumen de<select id="cartSel">' + periodos.slice().reverse().map(function(p){
       return opt(p.k, p.largo + (p.enCurso ? " (en curso)" : ""), p.k === CART.sel);
     }).join("") + "</select></label>" +
     '<label class="campo">Municipio<select id="cartMuni">' + opt("", "Todos (total plaza)", !CART.municipio) +
       municipios.map(function(m){ return opt(m, m, m === CART.municipio); }).join("") + "</select></label>" +
     '<label class="campo">Cluster<select id="cartCluster">' + opt("", "Todos", !CART.cluster) +
-      listaCl.map(function(k){ return opt(k, k, k === CART.cluster); }).join("") + "</select></label>" +
-    "</div>" +
-    (CANC.estado !== "ok" ? '<div class="aviso error">No hay cancelaciones: ' + repEsc(CANC.estado) + ". Ventas e instalaciones sí salen.</div>" : "") +
-    "</section>";
+      listaCl.map(function(k){ return opt(k, k, k === CART.cluster); }).join("") + "</select></label>";
+  const controles = CANC.estado !== "ok" ? '<div class="aviso error">No hay cancelaciones: ' + repEsc(CANC.estado) + ". Ventas e instalaciones sí salen.</div>" : "";
 
   // ---- resumen ejecutivo (como el de Mensual): tarjetas, tendencia y ranking ----
   const a = cif[pSel.k], b = pAnt ? cif[pAnt.k] : null;
@@ -11192,6 +11228,7 @@ function activarCartera(){
     CART.n = 12;
     CART.sel = "";
   });
+  cambia("cartAnio", function(v){ CART.anio = v; CART.sel = ""; });
   cambia("cartN", function(v){ CART.n = Number(v) || 12; });
   cambia("cartSel", function(v){ CART.sel = v; });
   cambia("cartMuni", function(v){
@@ -12455,6 +12492,7 @@ function ajustaCajasDia(){
   });
   // Atención de órdenes no usa nada de los filtros de venta: lleva su propio panel
   el("cajaOrdenesFiltros").classList.toggle("oculto", !esOrdenes);
+  el("cajaCarteraFiltros").classList.toggle("oculto", VISTA !== "cartera");
   // Cartera trae sus propios controles (periodo, cluster y municipio) dentro de la vista
   el("panelConsulta").classList.toggle("oculto", esOrdenes || VISTA === "reporte" || VISTA === "cartera");
   // Reporte comercial: trae sus propios controles, se imprime solo, y su botón del menú
@@ -12536,7 +12574,7 @@ function ajustaCajasDia(){
 
   // PC/laptop: si la vista no trae ningún panel de filtros (Reporte comercial), la
   // columna lateral desaparece y los resultados usan todo el ancho
-  const hayFiltros = ["panelConsulta", "cajaDupliFiltros", "cajaOpRechFiltros", "cajaOrdenesFiltros"].some(function(id){
+  const hayFiltros = ["panelConsulta", "cajaDupliFiltros", "cajaOpRechFiltros", "cajaOrdenesFiltros", "cajaCarteraFiltros"].some(function(id){
     return !el(id).classList.contains("oculto");
   });
   el("layout").classList.toggle("sin-lateral", !hayFiltros);
