@@ -905,7 +905,19 @@
   <!-- Cartera: los controles se pintan desde carteraHtml() -->
   <section class="panel oculto" id="cajaCarteraFiltros">
     <h2>Cartera · qué quieres ver <span class="sub" id="cartSubtit"></span></h2>
-    <div class="controles" id="cartControles"></div>
+    <div class="controles">
+      <div id="cartControles" style="display:contents"></div>
+      <label class="campo">Mes
+        <div id="fCartMes"></div>
+      </label>
+      <div id="cartControles2" style="display:contents"></div>
+      <label class="campo">Municipio
+        <div id="fCartMuni"></div>
+      </label>
+      <label class="campo">Cluster
+        <div id="fCartClus"></div>
+      </label>
+    </div>
   </section>
 
   </aside>
@@ -2718,7 +2730,11 @@ const MULTI = {
   diasem:   { contId:"fDiaSem",   sel:new Set(), valores:[], manual:true },
   diames:   { contId:"fDiaMes",   sel:new Set(), valores:[], manual:true },
   // el mismo filtro de días, pero para Atención de órdenes: esa vista no toca FILAS
-  orddiasem:{ contId:"fOrdDiaSem", sel:new Set(), valores:[], manual:true }
+  orddiasem:{ contId:"fOrdDiaSem", sel:new Set(), valores:[], manual:true },
+  // Cartera: sus valores los pone carteraHtml() con cartLlenar(); solo filtran esa vista
+  cartMes:  { contId:"fCartMes",   sel:new Set(), valores:[], cart:true },
+  cartMuni: { contId:"fCartMuni",  sel:new Set(), valores:[], cart:true },
+  cartClus: { contId:"fCartClus",  sel:new Set(), valores:[], cart:true }
 };
 
 function armarMulti(campo){
@@ -2815,6 +2831,8 @@ function llenarMulti(campo){
         if ((a === "Sin municipio") !== (b === "Sin municipio")) return a === "Sin municipio" ? 1 : -1;
         return a.localeCompare(b, "es");
       });
+  } else if (m.cart){
+    // los valores ya los dejó cartLlenar()
   } else if (m.manual){
     if (campo === "ranking") m.valores = ORDEN_METAL.slice();
     else if (campo === "diasem" || campo === "orddiasem") m.valores = DIAS_LARGOS.slice();
@@ -10877,9 +10895,44 @@ async function cargarCancelados(){
   if (VISTA === "cartera") pintar();
 }
 
+// selección de un filtro múltiple de Cartera: null = sin filtro (nada o todo marcado),
+// Set vacío = "Quitar todos" (no pasa nada), si no el Set de lo marcado
+function cartSelDe(campo){
+  const m = MULTI[campo];
+  if (m.sel.has("\u0000")) return new Set();
+  if (!m.sel.size || (m.valores.length && m.valores.every(function(v){ return m.sel.has(v); }))) return null;
+  return m.sel;
+}
+// pone la lista de un filtro múltiple de Cartera; solo la rehace si cambió (así no se
+// cierra ni se brinca la lista mientras se marcan casillas)
+function cartLlenar(campo, valores){
+  const m = MULTI[campo];
+  if (m.armado && m.valores.join("\u0001") === valores.join("\u0001")){ pintarMulti(campo); return; }
+  m.valores = valores;
+  llenarMulti(campo);
+}
+// meses elegidos en Cartera como números 1..12 (vacío = todos)
+function cartMesesNum(){
+  const s = cartSelDe("cartMes");
+  if (s === null) return [];
+  return Array.from(s).map(function(nm){ return NOMBRE_MES.indexOf(nm.toLowerCase()) + 1; }).filter(function(n){ return n > 0; });
+}
+
+// "municipio A, B · cluster X" (con más de 3 elegidos, solo cuántos); "" = sin filtro
+function cartFiltroTxt(){
+  const parte = function(campo, uno, varios){
+    const s = cartSelDe(campo);
+    if (s === null) return "";
+    if (!s.size) return "ningún " + uno;
+    return s.size > 3 ? s.size + " " + varios : uno + " " + Array.from(s).join(", ");
+  };
+  return [parte("cartMuni", "municipio", "municipios"), parte("cartClus", "cluster", "clusters")].filter(Boolean).join(" · ");
+}
+
 function cartCumple(cluster){
-  if (CART.cluster && llaveCluster(cluster) !== CART.cluster) return false;
-  if (CART.municipio && municipioDe({ cluster:cluster }) !== CART.municipio) return false;
+  const cl = cartSelDe("cartClus"), mu = cartSelDe("cartMuni");
+  if (cl && !cl.has(llaveCluster(cluster))) return false;
+  if (mu && !mu.has(municipioDe({ cluster:cluster }))) return false;
   return true;
 }
 
@@ -10914,14 +10967,14 @@ function cartPeriodos(){
                      largo:"Semana " + etiquetaSemana(k) + " · " + repFecha(l) + " al " + repFecha(dom) });
       });
     }
-    if (!CART.mes) return lista;
-    // con un mes elegido: ese mes, o sus semanas (una semana es del mes en que cae su jueves,
+    const meses = cartMesesNum();
+    if (!meses.length) return lista;
+    // con meses elegidos: esos meses, o sus semanas (una semana es del mes en que cae su jueves,
     // la misma regla ISO que decide su año, para que ninguna semana cuente en dos meses)
-    const mm = Number(CART.mes);
     return lista.filter(function(p){
-      if (CART.periodo === "mes") return Number(p.k.split("-")[1]) === mm;
+      if (CART.periodo === "mes") return meses.indexOf(Number(p.k.split("-")[1])) >= 0;
       const l = lunesDe(p.k);
-      return new Date(l.getFullYear(), l.getMonth(), l.getDate() + 3).getMonth() + 1 === mm;
+      return meses.indexOf(new Date(l.getFullYear(), l.getMonth(), l.getDate() + 3).getMonth() + 1) >= 0;
     });
   }
   if (CART.periodo === "mes"){
@@ -11020,12 +11073,35 @@ function carteraHtml(){
   const tit = "Cartera";
   if (CANC.estado === "sin cargar" || CANC.estado === "cargando" || CARGANDO_CANC){
     el("cartControles").innerHTML = "";
+    el("cartControles2").innerHTML = "";
     el("cartSubtit").textContent = "";
     return '<section class="panel"><h2>' + tit + '</h2><div class="aviso">Leyendo la pestaña CLIENTES CANCELADOS…</div></section>';
   }
+  // ---- filtros múltiples (mes, municipio, cluster): se llenan antes de calcular, porque
+  // "todo marcado" cuenta como sin filtro y eso depende de la lista ----
+  const hoy0 = new Date();
+  // meses elegidos sin año: se toma el año en curso
+  if (!CART.anio && cartSelDe("cartMes") !== null) CART.anio = String(hoy0.getFullYear());
+  // el año en curso (o sin año elegido) solo ofrece hasta el mes actual
+  const nMeses = (!CART.anio || Number(CART.anio) === hoy0.getFullYear()) ? hoy0.getMonth() + 1 : 12;
+  cartLlenar("cartMes", NOMBRE_MES.slice(0, nMeses).map(function(nm){ return nm.charAt(0).toUpperCase() + nm.slice(1); }));
+  // clusters que aparecen en la base o en cancelados; con municipios elegidos, solo los suyos
+  const clusters = new Map();
+  const anota = function(c){
+    const k = llaveCluster(c);
+    if (!k || clusters.has(k)) return;
+    clusters.set(k, municipioDe({ cluster:c }));
+  };
+  FILAS.forEach(function(f){ anota(f.cluster); });
+  CANC.filas.forEach(function(c){ anota(c.cluster); });
+  cartLlenar("cartMuni", Array.from(new Set(Array.from(clusters.values()))).sort(function(a, b){ return a.localeCompare(b, "es"); }));
+  const selMu = cartSelDe("cartMuni");
+  cartLlenar("cartClus", Array.from(clusters.keys()).filter(function(k){ return !selMu || selMu.has(clusters.get(k)); })
+    .sort(function(a, b){ return a.localeCompare(b, "es"); }));
+
   let periodos = cartPeriodos();
-  // p. ej. el 1 de enero, antes de que empiece la semana 1 del año: se suelta el mes y luego el año
-  if (!periodos.length && CART.mes){ CART.mes = ""; periodos = cartPeriodos(); }
+  // p. ej. el 1 de enero, antes de que empiece la semana 1 del año: se sueltan los meses y luego el año
+  if (!periodos.length && MULTI.cartMes.sel.size){ MULTI.cartMes.sel = new Set(); pintarMulti("cartMes"); periodos = cartPeriodos(); }
   if (!periodos.length){ CART.anio = ""; periodos = cartPeriodos(); }
   if (!periodos.some(function(p){ return p.k === CART.sel; })) CART.sel = periodos[periodos.length - 1].k;
   const iSel = periodos.findIndex(function(p){ return p.k === CART.sel; });
@@ -11041,18 +11117,6 @@ function carteraHtml(){
 
   // ---- controles ----
   const opt = function(v, txt, sel){ return '<option value="' + repEsc(v) + '"' + (sel ? " selected" : "") + ">" + repEsc(txt) + "</option>"; };
-  // clusters que aparecen en la base o en cancelados; si hay municipio elegido, solo los suyos
-  const clusters = new Map();
-  const anota = function(c){
-    const k = llaveCluster(c);
-    if (!k || clusters.has(k)) return;
-    clusters.set(k, municipioDe({ cluster:c }));
-  };
-  FILAS.forEach(function(f){ anota(f.cluster); });
-  CANC.filas.forEach(function(c){ anota(c.cluster); });
-  const municipios = Array.from(new Set(Array.from(clusters.values()))).sort(function(a, b){ return a.localeCompare(b, "es"); });
-  const listaCl = Array.from(clusters.keys()).filter(function(k){ return !CART.municipio || clusters.get(k) === CART.municipio; })
-    .sort(function(a, b){ return a.localeCompare(b, "es"); });
   const opcN = mes ? [6, 12, 24] : [8, 12, 26, 52];
   // años con datos: ventas, instalaciones o cancelaciones
   const anios = new Set([new Date().getFullYear()]);
@@ -11064,19 +11128,13 @@ function carteraHtml(){
   el("cartControles").innerHTML =
     '<label class="campo">Periodo<select id="cartPeriodo">' + opt("semana", "Semanal", !mes) + opt("mes", "Mensual", mes) + "</select></label>" +
     '<label class="campo">Año<select id="cartAnio">' + opt("", "Últimos periodos (hasta hoy)", !CART.anio) +
-      listaAnios.map(function(y){ return opt(String(y), String(y), String(y) === CART.anio); }).join("") + "</select></label>" +
-    // Mes: el año en curso solo ofrece hasta el mes actual; sin año elegido, toma el año en curso
-    '<label class="campo">Mes<select id="cartMes">' + opt("", "Todos", !CART.mes) +
-      NOMBRE_MES.slice(0, (!CART.anio || Number(CART.anio) === new Date().getFullYear()) ? new Date().getMonth() + 1 : 12)
-        .map(function(nm, i){ const v = String(i + 1); return opt(v, nm.charAt(0).toUpperCase() + nm.slice(1), v === CART.mes); }).join("") + "</select></label>" +
+      listaAnios.map(function(y){ return opt(String(y), String(y), String(y) === CART.anio); }).join("") + "</select></label>";
+  // aquí va el filtro múltiple de Mes (fijo en el HTML), luego el resto
+  el("cartControles2").innerHTML =
     (CART.anio ? "" : '<label class="campo">Cuántos periodos<select id="cartN">' + opcN.map(function(n){ return opt(String(n), n + (mes ? " meses" : " semanas"), n === CART.n); }).join("") + "</select></label>") +
     '<label class="campo">Resumen de<select id="cartSel">' + periodos.slice().reverse().map(function(p){
       return opt(p.k, p.largo + (p.enCurso ? " (en curso)" : ""), p.k === CART.sel);
-    }).join("") + "</select></label>" +
-    '<label class="campo">Municipio<select id="cartMuni">' + opt("", "Todos (total plaza)", !CART.municipio) +
-      municipios.map(function(m){ return opt(m, m, m === CART.municipio); }).join("") + "</select></label>" +
-    '<label class="campo">Cluster<select id="cartCluster">' + opt("", "Todos", !CART.cluster) +
-      listaCl.map(function(k){ return opt(k, k, k === CART.cluster); }).join("") + "</select></label>";
+    }).join("") + "</select></label>";
   const controles = CANC.estado !== "ok" ? '<div class="aviso error">No hay cancelaciones: ' + repEsc(CANC.estado) + ". Ventas e instalaciones sí salen.</div>" : "";
 
   // ---- resumen ejecutivo (como el de Mensual): tarjetas, tendencia y ranking ----
@@ -11121,9 +11179,7 @@ function carteraHtml(){
   const bloqueChurn = rsBloque("Early churn vs churn general", "todas las cancelaciones", "",
     apiladas("ce", "cg", "Early churn", "Churn general") + rsLeyenda([["Early churn", "var(--rs-s1)"], ["Churn general", "var(--rs-s2)"]]));
 
-  const filtro = CART.municipio || CART.cluster
-    ? [CART.municipio ? "municipio " + CART.municipio : "", CART.cluster ? "cluster " + CART.cluster : ""].filter(Boolean).join(" · ")
-    : "total plaza";
+  const filtro = cartFiltroTxt() || "total plaza";
   const resumen = rsPanel(pSel.largo + (pSel.enCurso ? " · en curso, todavía puede cambiar" : "") + " · " + filtro + " · tendencia de " + periodos.length + " " + (mes ? "mes(es)" : "semana(s)"),
     '<div class="rs-tiles">' + tiles + "</div>" + '<div class="rs-dos">' + bloqueTipo + bloqueChurn + "</div>");
 
@@ -11245,22 +11301,14 @@ function activarCartera(){
   });
   cambia("cartAnio", function(v){
     CART.anio = v; CART.sel = "";
-    // sin año no hay mes; y en el año en curso no puede quedar un mes que todavía no llega
-    if (!v) CART.mes = "";
-    else if (Number(v) === new Date().getFullYear() && Number(CART.mes) > new Date().getMonth() + 1) CART.mes = "";
-  });
-  cambia("cartMes", function(v){
-    CART.mes = v; CART.sel = "";
-    if (v && !CART.anio) CART.anio = String(new Date().getFullYear());
+    // sin año no hay meses (los meses que ya no existen en el año elegido se sueltan solos)
+    if (!v){ MULTI.cartMes.sel = new Set(); pintarMulti("cartMes"); }
   });
   cambia("cartN", function(v){ CART.n = Number(v) || 12; });
   cambia("cartSel", function(v){ CART.sel = v; });
-  cambia("cartMuni", function(v){
-    CART.municipio = v;
-    // si el cluster elegido no es de ese municipio, se suelta
-    if (v && CART.cluster && municipioDe({ cluster:CART.cluster }) !== v){ CART.cluster = ""; CART.clusterEtq = ""; }
-  });
-  cambia("cartCluster", function(v){ CART.cluster = v; CART.clusterEtq = v; });
+  // Mes, Municipio y Cluster son filtros múltiples (MULTI.cartMes/cartMuni/cartClus): sus
+  // casillas ya llaman a pintar(); los clusters que no son de los municipios elegidos se
+  // sueltan solos al rehacer la lista
 }
 
 /* ---------- Resumen ejecutivo: gráficas de Semanal, Mensual, Últimos 30 días y Vend X Eventos ----------
@@ -12067,7 +12115,7 @@ function pintar(){
     ? "NPPF · No pagó primer factura"
     : VISTA === "cartera"
     ? "Cartera · " + (CART.periodo === "mes" ? "mensual" : "semanal") +
-      (CART.cluster ? " · cluster " + (CART.clusterEtq || CART.cluster) : "") + (CART.municipio ? " · municipio " + CART.municipio : "")
+      (cartFiltroTxt() ? " · " + cartFiltroTxt() : "")
     : VISTA === "dias30"
     ? "Últimos 30 días"
     : VISTA === "mes"
