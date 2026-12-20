@@ -11275,13 +11275,17 @@ function carteraHtml(){
     let num_, den, rotDen, dec;
     if (col === "ins"){ num_ = c.ins; den = c.vta; rotDen = "ventas"; dec = 1; }
     else {
-      const b = base[k === null ? periodos[0].k : k];
+      // ventas no instaladas va contra la base final (en el Total, la del último periodo)
+      const contraFin = col === "noIns";
+      const b = base[k === null ? (contraFin ? ultK : periodos[0].k) : k];
       if (!b){
         const por = conFiltroGeo ? "la base es total plaza: quita el filtro de municipio y cluster para verla"
           : "la base arranca en " + arr.txt;
         return '<td class="cero' + tot + '" title="' + repEsc(por) + '">—</td>';
       }
-      num_ = c[col]; den = b.ini; rotDen = "base inicial"; dec = 2;
+      num_ = contraFin ? c.vta - c.ins : c[col];
+      den = contraFin ? b.fin : b.ini;
+      rotDen = contraFin ? "base final" : "base inicial"; dec = 2;
     }
     if (!den) return '<td class="cero' + tot + '">—</td>';
     const p = num_ / den * 100;
@@ -11295,6 +11299,7 @@ function carteraHtml(){
   };
   const filasPctCart =
     renglonPctCart("vta", "VENTAS") +
+    renglonPctCart("noIns", "VENTAS NO INSTALADAS") +
     renglonPctCart("ins", "INSTALACIONES (CONVERSIÓN)") +
     renglonPctCart("vt", "CANCELACIONES VOLUNTARIAS") +
     renglonPctCart("it", "CANCELACIONES INVOLUNTARIAS") +
@@ -11387,7 +11392,8 @@ function carteraHtml(){
       '<div class="scroll"><table class="compacta">' + enc + "<tbody>" + filas + "</tbody></table></div></section>" +
     '<section class="panel"><h2>% CARTERA ' + sufijo + ' <span class="sub">' + repEsc(filtro) +
       " · ventas, cancelaciones voluntarias, involuntarias y adiciones netas ÷ base inicial del " + unidad +
-      " (en el Total, ÷ la base inicial del primer periodo) · instalaciones (conversión) = instalaciones ÷ ventas · " +
+      " (en el Total, ÷ la base inicial del primer periodo) · ventas no instaladas = (ventas − instalaciones) ÷ base final" +
+      " (en el Total, ÷ la base final del último periodo) · instalaciones (conversión) = instalaciones ÷ ventas · " +
       "lo que va contra la base es solo total plaza · pasa el cursor sobre una cifra para ver la división</span></h2>" +
       '<div class="scroll"><table class="compacta">' + enc + "<tbody>" + filasPctCart + "</tbody></table></div></section>" +
     '<section class="panel"><h2>CHURN POR TIPO ' + sufijo + ' <span class="sub">' + repEsc(filtro) +
