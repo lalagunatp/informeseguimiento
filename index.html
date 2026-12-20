@@ -11327,6 +11327,29 @@ function carteraHtml(){
     renglon("vg", "· voluntarias", "hijo") + renglon("ig", "· involuntarias", "hijo") +
     '<tr class="total"><td>% EARLY CHURN</td>' + periodos.map(function(p){ return celdaPct(p.k); }).join("") + celdaPct(null) + "</tr>";
 
+  // ---- % del churn: cada rubro ÷ base inicial del periodo (en el Total, ÷ la base inicial del primer periodo) ----
+  const celdaPctChurn = function(k, col){
+    const tot = k === null ? " tot" : "";
+    const b = base[k === null ? periodos[0].k : k];
+    if (!b){
+      const por = conFiltroGeo ? "la base es total plaza: quita el filtro de municipio y cluster para verla"
+        : "la base arranca en " + arr.txt;
+      return '<td class="cero' + tot + '" title="' + repEsc(por) + '">—</td>';
+    }
+    const n = cartCifras(cubeta(k))[col];
+    const p = n / b.ini * 100;
+    return '<td class="' + tot.trim() + '" title="' + repEsc(num(n) + " ÷ " + num(b.ini) + " base inicial") + '">' + p.toFixed(2) + "%</td>";
+  };
+  const renglonPctChurn = function(col, rotulo, clase){
+    return "<tr" + (clase ? ' class="' + clase + '"' : "") + "><td>" + rotulo + "</td>" +
+      periodos.map(function(p){ return celdaPctChurn(p.k, col); }).join("") + celdaPctChurn(null, col) + "</tr>";
+  };
+  const filasPctChurn =
+    renglonPctChurn("ce", "EARLY CHURN") +
+    renglonPctChurn("ve", "· voluntarias", "hijo") + renglonPctChurn("ie", "· involuntarias", "hijo") +
+    renglonPctChurn("cg", "CHURN GENERAL") +
+    renglonPctChurn("vg", "· voluntarias", "hijo") + renglonPctChurn("ig", "· involuntarias", "hijo");
+
   // ---- tabla aparte: lo mismo que CARTERA pero en rentas netas (sin el 16% de IVA) ----
   // ventas e instalaciones = columna S de BASE DE DATOS; cancelaciones = columna RENTA (F) de
   // CLIENTES CANCELADOS; las mismas reglas de fecha y filtros que la tabla de operaciones
@@ -11400,6 +11423,10 @@ function carteraHtml(){
       " · early churn vs churn general, cada uno con sus voluntarias e involuntarias · % early churn = early ÷ (early + general); " +
       "rojo si sube más de 1 punto sobre el total de la tabla, verde si baja más de 1, ámbar en medio · toca una cifra para ver las cuentas</span></h2>" +
       '<div class="scroll"><table class="compacta">' + enc + "<tbody>" + filasChurn + "</tbody></table></div></section>" +
+    '<section class="panel"><h2>% CHURN ' + sufijo + ' <span class="sub">' + repEsc(filtro) +
+      " · cada rubro del churn ÷ base inicial del " + unidad + " (en el Total, ÷ la base inicial del primer periodo) · " +
+      "lo que va contra la base es solo total plaza · pasa el cursor sobre una cifra para ver la división</span></h2>" +
+      '<div class="scroll"><table class="compacta">' + enc + "<tbody>" + filasPctChurn + "</tbody></table></div></section>" +
     '<section class="panel"><h2>RENTAS NETAS ' + sufijo + ' <span class="sub">' + repEsc(filtro) +
       " · pesos sin IVA (÷ 1.16) · ventas e instalaciones = columna S de BASE DE DATOS, con las mismas fechas que CARTERA · cancelaciones = columna RENTA de CLIENTES CANCELADOS · " +
       "renta neta = instalaciones − cancelaciones · toca una cancelación para ver las cuentas</span></h2>" +
