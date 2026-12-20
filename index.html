@@ -11006,6 +11006,15 @@ const CART_CANC = ["ve", "vg", "ie", "ig", "ot"];
 // rVta / rIns: renta con IVA (columna S de BASE DE DATOS) de las ventas e instalaciones
 function cartNuevo(){ return { vta:0, ins:0, rVta:0, rIns:0, ve:[], vg:[], ie:[], ig:[], ot:[] }; }
 const CART_IVA = 1.16;
+// base de clientes fija al arrancar (total plaza); de ahí en adelante se encadena periodo a periodo
+const CART_BASE = {
+  mes:    { k:"2026-01", base:80466, txt:"enero 2026" },
+  semana: { k:"2026-01", base:79353, txt:"la semana 01 de 2026" }
+};
+function claveMesAnterior(k){
+  const p = k.split("-");
+  return claveMes(new Date(Number(p[0]), Number(p[1]) - 2, 1));
+}
 
 // acumula por periodo (acc[k]) y por grupo del desglose dentro de cada periodo (grp[k][g])
 function cartAgregar(periodos){
@@ -11213,11 +11222,48 @@ function carteraHtml(){
     return "<tr" + (clase ? ' class="' + clase + '"' : "") + "><td>" + rotulo + "</td>" +
       periodos.map(function(p){ return celda(p.k, col); }).join("") + celda(null, col) + "</tr>";
   };
+  // ---- base de clientes: arranca fija en el primer periodo de CART_BASE y se encadena:
+  // base final = base inicial + instalaciones − voluntarias − involuntarias, y la base
+  // inicial de cada periodo es la final del anterior. Se calcula desde el arranque aunque
+  // la tabla muestre menos periodos. Es total plaza: con municipio o cluster no aplica ----
+  const arr = CART_BASE[CART.periodo];
+  const conFiltroGeo = cartSelDe("cartMuni") !== null || cartSelDe("cartClus") !== null;
+  const base = {};   // base[k] = { ini, fin }
+  const ultK = periodos[periodos.length - 1].k;
+  if (!conFiltroGeo && ultK >= arr.k){
+    const ks = [ultK];
+    while (ks[0] > arr.k) ks.unshift(mes ? claveMesAnterior(ks[0]) : claveAnterior(ks[0]));
+    const agB = cartAgregar(ks.map(function(k){ return { k:k }; }));
+    let ini = arr.base;
+    ks.forEach(function(k){
+      const c = cartCifras(agB.acc[k]);
+      const fin = ini + c.ins - c.vt - c.it;
+      base[k] = { ini:ini, fin:fin };
+      ini = fin;
+    });
+  }
+  const celdaBase = function(k, campo){
+    const tot = k === null ? " tot" : "";
+    // en el Total: la base inicial del primer periodo y la final del último
+    const kk = k === null ? (campo === "ini" ? periodos[0].k : ultK) : k;
+    const b = base[kk];
+    if (!b){
+      const por = conFiltroGeo ? "la base es total plaza: quita el filtro de municipio y cluster para verla"
+        : "la base arranca en " + arr.txt;
+      return '<td class="cero' + tot + '" title="' + repEsc(por) + '">—</td>';
+    }
+    return '<td class="' + tot.trim() + '">' + num(b[campo]) + "</td>";
+  };
+  const renglonBase = function(campo, rotulo){
+    return '<tr class="total"><td>' + rotulo + "</td>" + periodos.map(function(p){ return celdaBase(p.k, campo); }).join("") + celdaBase(null, campo) + "</tr>";
+  };
   const filas =
+    renglonBase("ini", "BASE INICIAL") +
     renglon("vta", "VENTAS") +
     renglon("ins", "INSTALACIONES") +
     renglon("vt", "CANCELACIONES VOLUNTARIAS") +
     renglon("it", "CANCELACIONES INVOLUNTARIAS") +
+    renglonBase("fin", "BASE FINAL") +
     renglon("neto", "ADICIONES NETAS", "total");
 
   // ---- tabla aparte: early churn vs churn general, y qué parte de las bajas es early churn ----
@@ -11301,7 +11347,9 @@ function carteraHtml(){
   let html = controles + resumen +
     '<section class="panel"><h2>CARTERA ' + sufijo + ' <span class="sub">' + repEsc(filtro) +
       " · ventas = fecha de validación (columna E) con ESTATUS Validada (columna K) · instalaciones = fecha de activación (columna F) · cancelaciones = CLIENTES CANCELADOS por " +
-      (mes ? "mes de FECHA BAJA" : "SEMANA BAJA") + " · adiciones netas = instalaciones − cancelaciones · toca una cancelación para ver las cuentas</span></h2>" +
+      (mes ? "mes de FECHA BAJA" : "SEMANA BAJA") + " · base inicial de " + CART_BASE[CART.periodo].txt + " = " + num(CART_BASE[CART.periodo].base) +
+      "; base final = base inicial + instalaciones − voluntarias − involuntarias, y es la base inicial del siguiente" + (mes ? " mes" : "a semana") +
+      " (solo total plaza) · adiciones netas = instalaciones − cancelaciones · toca una cancelación para ver las cuentas</span></h2>" +
       '<div class="scroll"><table class="compacta">' + enc + "<tbody>" + filas + "</tbody></table></div></section>" +
     '<section class="panel"><h2>CHURN POR TIPO ' + sufijo + ' <span class="sub">' + repEsc(filtro) +
       " · early churn vs churn general, cada uno con sus voluntarias e involuntarias · % early churn = early ÷ (early + general); " +
