@@ -449,7 +449,7 @@
      app), una secundaria (naranja) y una rampa ordinal de 3 azules. Verde/ámbar/rojo
      siguen siendo solo semáforo y siempre van con su porcentaje o leyenda al lado. */
   .resumen{
-    --rs-s1:#1d5b8f; --rs-s2:#eb6834; --rs-o1:#94b5d3; --rs-o2:#4f86b8; --rs-o3:#123a5e;
+    --rs-s1:#1d5b8f; --rs-s2:#eb6834; --rs-n1:#a91e14; --rs-n2:#eb8c80; --rs-o1:#94b5d3; --rs-o2:#4f86b8; --rs-o3:#123a5e;
     --rs-prev:#c3d3e3; --rs-grid:#e9edf2; --rs-eje:#c9d1da; --rs-cero:#c8453c; --rs-am:#c79200;
   }
   .resumen > h2 .rs-acc{display:flex; gap:6px; margin-left:auto}
@@ -502,6 +502,14 @@
   .rs-c .b.bajo{border-radius:0}
   .rs-c .et{font-size:10.5px; color:var(--ink); font-weight:650; margin-bottom:2px; white-space:nowrap; font-variant-numeric:tabular-nums}
   .rs-c .et.m{color:var(--muted); font-weight:500}
+  /* cancelaciones: cuelgan de una línea de cero arriba; la primera parte va plana arriba y la última redondeada abajo */
+  .rs-plot.abajo{align-items:flex-start; border-bottom:0; border-top:1px solid var(--rs-eje)}
+  .rs-c.abajo{justify-content:flex-start}
+  .rs-c.abajo .b.ini{border-radius:0}
+  .rs-c.abajo .b.fin{border-radius:0 0 4px 4px}
+  .rs-c.abajo .b.neg1{background:var(--rs-n1)}
+  .rs-c.abajo .b.neg2{background:var(--rs-n2)}
+  .rs-c.abajo .et{margin:3px 0 0; color:var(--rs-n1)}
   .rs-x{display:flex}
   .rs-x span{flex:1 1 0; min-width:0; text-align:center; font-size:10px; color:var(--muted); white-space:nowrap; overflow:hidden}
   .rs-x span.act{color:var(--ink); font-weight:650}
@@ -11157,17 +11165,19 @@ function carteraHtml(){
   const a = cif[pSel.k], b = pAnt ? cif[pAnt.k] : null;
   const rotAnt = pAnt ? "vs " + pAnt.corto : "";
   const cada = periodos.length > 13 ? Math.ceil(periodos.length / 13) : (periodos.length > 8 ? 2 : 1);
-  const mini = function(campo, nombre){
+  // neg = cancelaciones: barras hacia abajo en rojo y cifras con signo −
+  const mini = function(campo, nombre, neg){
+    const sg = neg ? "−" : "";
     return rsColumnas(periodos.map(function(p){
       const es = p.k === pSel.k;
       return { etq:p.corto, v:cif[p.k][campo], cls: es ? "act" : "", et: es ? rsN(cif[p.k][campo]) : "",
-               tip:nombre + " · " + p.largo + (p.enCurso ? " (en curso)" : "") + "\n" + rsN(cif[p.k][campo]) };
-    }), { alto:84, cada:cada });
+               tip:nombre + " · " + p.largo + (p.enCurso ? " (en curso)" : "") + "\n" + sg + rsN(cif[p.k][campo]) };
+    }), { alto:84, cada:cada, abajo: !!neg });
   };
   const tile = function(nombre, campo, sub, inv){
     return '<div class="rs-tile"><span class="rs-lb">' + nombre + " · " + repEsc(pSel.corto) + "</span>" +
       '<div class="rs-val"><b>' + rsN(a[campo]) + "</b>" + (b ? cartDelta(a[campo], b[campo], rotAnt, inv) : "") + "</div>" +
-      '<div class="rs-sub">' + sub + "</div>" + mini(campo, nombre) + "</div>";
+      '<div class="rs-sub">' + sub + "</div>" + mini(campo, nombre, inv && campo !== "neto") + "</div>";
   };
   const tiles =
     tile("Ventas validadas", "vta", (pSel.enCurso ? unidad + " en curso" : unidad + " cerrad" + (mes ? "o" : "a")) + (b ? " · " + pAnt.corto + " <b>" + rsN(b.vta) + "</b>" : ""), false) +
@@ -11186,14 +11196,14 @@ function carteraHtml(){
     return rsColumnas(periodos.map(function(p){
       const c = cif[p.k], es = p.k === pSel.k;
       return { etq:p.corto, v:c[abajo], cls:"act", ext:{ v:c[arriba], cls:"nar" }, et: es ? rsN(c[abajo] + c[arriba]) : "",
-               tip:p.largo + (p.enCurso ? " (en curso)" : "") + "\n" + nomAbajo + ": " + rsN(c[abajo]) + "\n" + nomArriba + ": " + rsN(c[arriba]) +
-                 "\nTotal: " + rsN(c[abajo] + c[arriba]) };
-    }), { alto:150, cada:cada });
+               tip:p.largo + (p.enCurso ? " (en curso)" : "") + "\n" + nomAbajo + ": −" + rsN(c[abajo]) + "\n" + nomArriba + ": −" + rsN(c[arriba]) +
+                 "\nTotal: −" + rsN(c[abajo] + c[arriba]) };
+    }), { alto:150, cada:cada, abajo:true });
   };
   const bloqueTipo = rsBloque("Cancelaciones " + (mes ? "por mes" : "por semana"), "voluntarias e involuntarias", "",
-    apiladas("vt", "it", "Voluntarias", "Involuntarias") + rsLeyenda([["Voluntarias", "var(--rs-s1)"], ["Involuntarias", "var(--rs-s2)"]]));
+    apiladas("vt", "it", "Voluntarias", "Involuntarias") + rsLeyenda([["Voluntarias", "var(--rs-n1)"], ["Involuntarias", "var(--rs-n2)"]]));
   const bloqueChurn = rsBloque("Early churn vs churn general", "todas las cancelaciones", "",
-    apiladas("ce", "cg", "Early churn", "Churn general") + rsLeyenda([["Early churn", "var(--rs-s1)"], ["Churn general", "var(--rs-s2)"]]));
+    apiladas("ce", "cg", "Early churn", "Churn general") + rsLeyenda([["Early churn", "var(--rs-n1)"], ["Churn general", "var(--rs-n2)"]]));
 
   const filtro = cartFiltroTxt() || "total plaza";
 
@@ -11244,13 +11254,16 @@ function carteraHtml(){
     return '<span class="rs-delta' + (bueno ? " v" : malo ? " r" : "") + '">' + (d > 0 ? "▲ " : "▼ ") +
       Math.abs(d).toFixed(2) + " pts " + rotulo + "</span>";
   };
+  // cancelaciones y churn en %: van hacia abajo, en rojo y con signo −
+  const PCT_NEG = { vt:1, it:1, ce:1, cg:1, tc:1 };
   const miniPct = function(campo, nombre){
+    const neg = !!PCT_NEG[campo];
     return rsColumnas(periodos.map(function(p){
       const es = p.k === pSel.k, v = pc[p.k] ? pc[p.k][campo] : null;
       const txt = v === null ? "—" : v.toFixed(2) + "%";
-      return { etq:p.corto, v: v === null ? 0 : Math.max(0, v), cls: es ? "act" : "", et: es ? txt : "",
-               tip: nombre + " · " + p.largo + (p.enCurso ? " (en curso)" : "") + "\n" + txt };
-    }), { alto:84, cada:cada });
+      return { etq:p.corto, v: v === null ? 0 : Math.max(0, v), cls: es ? "act" : "", et: es && v !== null ? v.toFixed(2) + "%" : "",
+               tip: nombre + " · " + p.largo + (p.enCurso ? " (en curso)" : "") + "\n" + (neg && v !== null ? "−" : "") + txt };
+    }), { alto:84, cada:cada, abajo: neg });
   };
   const tilePct = function(nombre, campo, sub, inv, conMini){
     const a = pc[pSel.k] ? pc[pSel.k][campo] : null;
@@ -11608,9 +11621,18 @@ function rsColumnas(items, o){
   const tope = rsTope(max * 1.2);    // aire arriba para la etiqueta
   const h = function(v){ return (Math.max(0, v) / tope * 100).toFixed(2); };
   const cada = o.cada || 1;
+  // abajo: las barras cuelgan de una línea de cero arriba (cancelaciones) y el número sale con signo −
+  const abajo = !!o.abajo;
   let col = "";
   items.forEach(function(it){
     const ext = it.ext && it.ext.v > 0 ? it.ext : null;
+    if (abajo){
+      const et = it.et ? '<span class="et' + (it.etM ? " m" : "") + '">−' + it.et + "</span>" : "";
+      const b1 = '<div class="b ' + (it.cls === "act" ? "neg1 " : "") + (ext ? "ini" : "fin") + '" style="height:' + h(it.v || 0) + '%"></div>';
+      const b2 = ext ? '<div class="b neg2 fin" style="height:' + h(ext.v) + '%"></div>' : "";
+      col += '<div class="rs-c abajo" data-tip="' + repEsc(it.tip || "") + '">' + b1 + b2 + et + "</div>";
+      return;
+    }
     col += '<div class="rs-c" data-tip="' + repEsc(it.tip || "") + '">' +
       (it.et ? '<span class="et' + (it.etM ? " m" : "") + '">' + it.et + "</span>" : "") +
       (ext ? '<div class="b ' + ext.cls + '" style="height:' + h(ext.v) + '%"></div>' : "") +
@@ -11620,7 +11642,7 @@ function rsColumnas(items, o){
     const ver = i % cada === 0 || i === items.length - 1;
     return "<span" + (it.cls === "act" ? ' class="act"' : "") + ">" + (ver ? repEsc(it.etq) : "") + "</span>";
   }).join("");
-  return '<div class="rs-col"><div class="rs-plot" style="height:' + alto + 'px">' + col +
+  return '<div class="rs-col"><div class="rs-plot' + (abajo ? " abajo" : "") + '" style="height:' + alto + 'px">' + col +
     (o.meta ? '<div class="rs-ref" style="bottom:' + h(o.meta) + '%"><span>' + repEsc(o.metaTxt || "meta " + rsN(o.meta)) + "</span></div>" : "") +
     '</div><div class="rs-x">' + xs + "</div></div>";
 }
