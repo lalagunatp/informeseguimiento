@@ -11277,6 +11277,27 @@ function carteraHtml(){
     renglonRenta("it", "CANCELACIONES INVOLUNTARIAS") +
     renglonRenta("neto", "RENTA NETA", "total");
 
+  // ---- tabla aparte: ARPU = renta neta (sin IVA) ÷ operaciones del mismo periodo y tipo ----
+  // "cv" = voluntarias + involuntarias juntas (las de otro tipo no entran, como en sus renglones)
+  const celdaArpu = function(k, col){
+    const x = cubeta(k), r = rentas(x), c = cartCifras(x);
+    const renta = col === "cv" ? r.vt + r.it : r[col];
+    const n = col === "cv" ? c.vt + c.it : c[col];
+    const tot = k === null ? " tot" : "";
+    if (!n) return '<td class="cero' + tot + '">—</td>';
+    return '<td class="' + tot.trim() + '" title="' + repEsc(pesos(renta) + " ÷ " + num(n) + " operación(es)") + '">' + pesos(renta / n) + "</td>";
+  };
+  const renglonArpu = function(col, rotulo, clase){
+    return "<tr" + (clase ? ' class="' + clase + '"' : "") + "><td>" + rotulo + "</td>" +
+      periodos.map(function(p){ return celdaArpu(p.k, col); }).join("") + celdaArpu(null, col) + "</tr>";
+  };
+  const filasArpu =
+    renglonArpu("vta", "VENTAS") +
+    renglonArpu("ins", "INSTALACIONES") +
+    renglonArpu("vt", "CANCELACIONES VOLUNTARIAS") +
+    renglonArpu("it", "CANCELACIONES INVOLUNTARIAS") +
+    renglonArpu("cv", "CANCELACIONES (VOLUNTARIAS + INVOLUNTARIAS)", "total");
+
   let html = controles + resumen +
     '<section class="panel"><h2>CARTERA ' + sufijo + ' <span class="sub">' + repEsc(filtro) +
       " · ventas = fecha de validación (columna E) con ESTATUS Validada (columna K) · instalaciones = fecha de activación (columna F) · cancelaciones = CLIENTES CANCELADOS por " +
@@ -11289,7 +11310,11 @@ function carteraHtml(){
     '<section class="panel"><h2>RENTAS NETAS ' + sufijo + ' <span class="sub">' + repEsc(filtro) +
       " · pesos sin IVA (÷ 1.16) · ventas e instalaciones = columna S de BASE DE DATOS, con las mismas fechas que CARTERA · cancelaciones = columna RENTA de CLIENTES CANCELADOS · " +
       "renta neta = instalaciones − cancelaciones · toca una cancelación para ver las cuentas</span></h2>" +
-      '<div class="scroll"><table class="compacta">' + enc + "<tbody>" + filasRenta + "</tbody></table></div></section>";
+      '<div class="scroll"><table class="compacta">' + enc + "<tbody>" + filasRenta + "</tbody></table></div></section>" +
+    '<section class="panel"><h2>ARPU ' + sufijo + ' <span class="sub">' + repEsc(filtro) +
+      " · renta promedio por operación, pesos sin IVA = RENTAS NETAS ÷ CARTERA del mismo " + unidad + " y tipo · " +
+      "la columna Total divide la renta de todos los periodos entre sus operaciones · pasa el cursor sobre una cifra para ver la división</span></h2>" +
+      '<div class="scroll"><table class="compacta">' + enc + "<tbody>" + filasArpu + "</tbody></table></div></section>";
   if (DET_SEL && DET_CART[DET_SEL]) html += detalleCarteraHtml(DET_SEL);
 
   const notas = [];
