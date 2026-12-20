@@ -11196,8 +11196,83 @@ function carteraHtml(){
     apiladas("ce", "cg", "Early churn", "Churn general") + rsLeyenda([["Early churn", "var(--rs-s1)"], ["Churn general", "var(--rs-s2)"]]));
 
   const filtro = cartFiltroTxt() || "total plaza";
+
+  // ---- base de clientes: arranca fija en el primer periodo de CART_BASE y se encadena:
+  // base final = base inicial + instalaciones − voluntarias − involuntarias, y la base
+  // inicial de cada periodo es la final del anterior. Se calcula desde el arranque aunque
+  // la tabla muestre menos periodos. Es total plaza: con municipio o cluster no aplica.
+  // Va antes del resumen porque las tarjetas de % la usan ----
+  const arr = CART_BASE[CART.periodo];
+  const conFiltroGeo = cartSelDe("cartMuni") !== null || cartSelDe("cartClus") !== null;
+  const base = {};   // base[k] = { ini, fin }
+  const ultK = periodos[periodos.length - 1].k;
+  if (!conFiltroGeo && ultK >= arr.k){
+    const ks = [ultK];
+    while (ks[0] > arr.k) ks.unshift(mes ? claveMesAnterior(ks[0]) : claveAnterior(ks[0]));
+    const agB = cartAgregar(ks.map(function(k){ return { k:k }; }));
+    let ini = arr.base;
+    ks.forEach(function(k){
+      const c = cartCifras(agB.acc[k]);
+      const fin = ini + c.ins - c.vt - c.it;
+      base[k] = { ini:ini, fin:fin };
+      ini = fin;
+    });
+  }
+
+  // ---- segunda fila del resumen: las mismas cifras de % CARTERA y % CHURN, en % de la base ----
+  // pc[k] = porcentajes del periodo k; null si no hay base (con municipio o cluster, o antes de enero)
+  const pc = {};
+  periodos.forEach(function(p){
+    const b = base[p.k], c = cif[p.k];
+    const pct = function(n, d){ return d ? n / d * 100 : null; };
+    pc[p.k] = {
+      vn:   b ? pct(c.vta - c.ins, b.fin) : null,
+      conv: pct(c.ins, c.vta),
+      vt:   b ? pct(c.vt, b.ini) : null,
+      it:   b ? pct(c.it, b.ini) : null,
+      neto: b ? pct(c.neto, b.ini) : null,
+      ce:   b ? pct(c.ce, b.ini) : null,
+      cg:   b ? pct(c.cg, b.ini) : null,
+      tc:   b ? pct(c.ce + c.cg, b.ini) : null
+    };
+  });
+  // cambio en puntos porcentuales contra el periodo anterior; inv = true cuando subir es malo
+  const ptsDelta = function(act, ant, rotulo, inv){
+    const d = Math.round((act - ant) * 100) / 100;
+    if (!d) return '<span class="rs-delta">= 0.00 pts ' + rotulo + "</span>";
+    const bueno = inv ? d < 0 : d > 0, malo = inv ? d > 0 : d < 0;
+    return '<span class="rs-delta' + (bueno ? " v" : malo ? " r" : "") + '">' + (d > 0 ? "▲ " : "▼ ") +
+      Math.abs(d).toFixed(2) + " pts " + rotulo + "</span>";
+  };
+  const miniPct = function(campo, nombre){
+    return rsColumnas(periodos.map(function(p){
+      const es = p.k === pSel.k, v = pc[p.k] ? pc[p.k][campo] : null;
+      const txt = v === null ? "—" : v.toFixed(2) + "%";
+      return { etq:p.corto, v: v === null ? 0 : Math.max(0, v), cls: es ? "act" : "", et: es ? txt : "",
+               tip: nombre + " · " + p.largo + (p.enCurso ? " (en curso)" : "") + "\n" + txt };
+    }), { alto:84, cada:cada });
+  };
+  const tilePct = function(nombre, campo, sub, inv, conMini){
+    const a = pc[pSel.k] ? pc[pSel.k][campo] : null;
+    const ant = pAnt && pc[pAnt.k] ? pc[pAnt.k][campo] : null;
+    const txt = a === null ? "—" : a.toFixed(2) + "%";
+    const dl = a !== null && ant !== null ? ptsDelta(a, ant, rotAnt, inv) : "";
+    return '<div class="rs-tile"><span class="rs-lb">' + nombre + " · " + repEsc(pSel.corto) + "</span>" +
+      '<div class="rs-val"><b>' + txt + "</b>" + dl + "</div>" +
+      '<div class="rs-sub">' + sub + "</div>" + (conMini ? miniPct(campo, nombre) : "") + "</div>";
+  };
+  // el ADICIONES NETAS puede ser negativo: la barra no baja de cero, así que va sin gráfica (como su tarjeta en $)
+  const tilesPct =
+    tilePct("Ventas no instaladas", "vn", "(ventas − instalaciones) ÷ base final", true, true) +
+    tilePct("Conversión", "conv", "instalaciones ÷ ventas", false, true) +
+    tilePct("Cancelaciones voluntarias", "vt", "÷ base inicial", true, true) +
+    tilePct("Cancelaciones involuntarias", "it", "÷ base inicial", true, true) +
+    tilePct("Adiciones netas", "neto", "÷ base inicial", false, false) +
+    tilePct("Early churn", "ce", "÷ base inicial", true, true) +
+    tilePct("Churn general", "cg", "÷ base inicial", true, true) +
+    tilePct("Total % churn", "tc", "early + general ÷ base inicial", true, true);
   const resumen = rsPanel(pSel.largo + (pSel.enCurso ? " · en curso, todavía puede cambiar" : "") + " · " + filtro + " · tendencia de " + periodos.length + " " + (mes ? "mes(es)" : "semana(s)"),
-    '<div class="rs-tiles">' + tiles + "</div>" + '<div class="rs-dos">' + bloqueTipo + bloqueChurn + "</div>");
+    '<div class="rs-tiles">' + tiles + "</div>" + '<div class="rs-tiles">' + tilesPct + "</div>" + '<div class="rs-dos">' + bloqueTipo + bloqueChurn + "</div>");
 
   // ---- la tabla: métricas en renglones, periodos en columnas; municipio y cluster solo filtran ----
   // cubeta de un periodo (null = la suma de todos los periodos de la tabla)
@@ -11222,26 +11297,6 @@ function carteraHtml(){
     return "<tr" + (clase ? ' class="' + clase + '"' : "") + "><td>" + rotulo + "</td>" +
       periodos.map(function(p){ return celda(p.k, col); }).join("") + celda(null, col) + "</tr>";
   };
-  // ---- base de clientes: arranca fija en el primer periodo de CART_BASE y se encadena:
-  // base final = base inicial + instalaciones − voluntarias − involuntarias, y la base
-  // inicial de cada periodo es la final del anterior. Se calcula desde el arranque aunque
-  // la tabla muestre menos periodos. Es total plaza: con municipio o cluster no aplica ----
-  const arr = CART_BASE[CART.periodo];
-  const conFiltroGeo = cartSelDe("cartMuni") !== null || cartSelDe("cartClus") !== null;
-  const base = {};   // base[k] = { ini, fin }
-  const ultK = periodos[periodos.length - 1].k;
-  if (!conFiltroGeo && ultK >= arr.k){
-    const ks = [ultK];
-    while (ks[0] > arr.k) ks.unshift(mes ? claveMesAnterior(ks[0]) : claveAnterior(ks[0]));
-    const agB = cartAgregar(ks.map(function(k){ return { k:k }; }));
-    let ini = arr.base;
-    ks.forEach(function(k){
-      const c = cartCifras(agB.acc[k]);
-      const fin = ini + c.ins - c.vt - c.it;
-      base[k] = { ini:ini, fin:fin };
-      ini = fin;
-    });
-  }
   const celdaBase = function(k, campo){
     const tot = k === null ? " tot" : "";
     // en el Total: la base inicial del primer periodo y la final del último
