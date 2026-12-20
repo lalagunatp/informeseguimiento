@@ -10840,6 +10840,10 @@ async function cargarCancelados(){
       const iVend = col(["VENDEDOR"], "R");
       const iAct = col(["FECHA ACTIVACION"], "S");
       const iBaja = col(["FECHA BAJA"], "T");
+      // renta con IVA (la tabla RENTAS NETAS la divide entre 1.16): el encabezado exacto RENTA
+      // (exacto, para no confundirla con otra columna que solo contenga la palabra); si no, la F
+      const iRentaEnc = enc.findIndex(function(h){ return normaliza(h) === "RENTA"; });
+      const iRenta = iRentaEnc >= 0 ? iRentaEnc : letraAIndice("F");
 
       const crudos = [];
       for (let i = iEnc + 1; i < rows.length; i++){
@@ -10882,6 +10886,7 @@ async function cargarCancelados(){
           vida: v[iVida] || "", tipo: tipo, tipoTxt: tipoTxt,
           churn: normaliza(churnTxt).indexOf("EARLY") >= 0 ? "early" : "general", churnTxt: churnTxt,
           motivo: v[iMot] || "", sub: v[iSub] || "", vendedor: v[iVend] || "",
+          renta: numero({ v: v[iRenta] }),
           fAct: fAct, fBaja: fBaja, sem: sem, mes: mes
         });
       });
@@ -10998,7 +11003,9 @@ function cartPeriodos(){
 
 // claves de las cubetas de cancelación: v/i (voluntaria/involuntaria) + e/g (early/general), ot = otro tipo
 const CART_CANC = ["ve", "vg", "ie", "ig", "ot"];
-function cartNuevo(){ return { vta:0, ins:0, ve:[], vg:[], ie:[], ig:[], ot:[] }; }
+// rVta / rIns: renta con IVA (columna S + U de BASE DE DATOS) de las ventas e instalaciones
+function cartNuevo(){ return { vta:0, ins:0, rVta:0, rIns:0, ve:[], vg:[], ie:[], ig:[], ot:[] }; }
+const CART_IVA = 1.16;
 
 // acumula por periodo (acc[k]) y por grupo del desglose dentro de cada periodo (grp[k][g])
 function cartAgregar(periodos){
@@ -11017,11 +11024,11 @@ function cartAgregar(periodos){
     if (!cartCumple(f.cluster)) return;
     if (f.fVal && normaliza(f.estatus) === "VALIDADA"){
       const k = fn(f.fVal);
-      if (enLista[k]) caja(k, f.cluster).forEach(function(c){ c.vta++; });
+      if (enLista[k]) caja(k, f.cluster).forEach(function(c){ c.vta++; c.rVta += (f.pl || 0) + (f.addon || 0); });
     }
     if (esInstalada(f)){
       const k = fn(f.fIns);
-      if (enLista[k]) caja(k, f.cluster).forEach(function(c){ c.ins++; });
+      if (enLista[k]) caja(k, f.cluster).forEach(function(c){ c.ins++; c.rIns += (f.pl || 0) + (f.addon || 0); });
     }
   });
   if (CANC.estado === "ok"){
@@ -11052,7 +11059,7 @@ function cartLista(x, col){
 function cartSuma(cajas){
   const t = cartNuevo();
   cajas.forEach(function(x){
-    t.vta += x.vta; t.ins += x.ins;
+    t.vta += x.vta; t.ins += x.ins; t.rVta += x.rVta; t.rIns += x.rIns;
     CART_CANC.forEach(function(k){ t[k] = t[k].concat(x[k]); });
   });
   return t;
@@ -11235,6 +11242,41 @@ function carteraHtml(){
     renglon("vg", "· voluntarias", "hijo") + renglon("ig", "· involuntarias", "hijo") +
     '<tr class="total"><td>% EARLY CHURN</td>' + periodos.map(function(p){ return celdaPct(p.k); }).join("") + celdaPct(null) + "</tr>";
 
+  // ---- tabla aparte: lo mismo que CARTERA pero en rentas netas (sin el 16% de IVA) ----
+  // ventas e instalaciones = columna S + U de BASE DE DATOS; cancelaciones = columna F de
+  // CLIENTES CANCELADOS; las mismas reglas de fecha y filtros que la tabla de operaciones
+  const rentas = function(x){
+    const s = function(partes){ let t = 0; partes.forEach(function(p){ x[p].forEach(function(c){ t += c.renta || 0; }); }); return t / CART_IVA; };
+    const vt = s(["ve", "vg"]), it = s(["ie", "ig"]), ct = vt + it + s(["ot"]);
+    const ins = x.rIns / CART_IVA;
+    return { vta: x.rVta / CART_IVA, ins: ins, vt: vt, it: it, neto: ins - ct };
+  };
+  const pesos = function(n){ return "$" + Math.round(n).toLocaleString("es-MX"); };
+  const celdaRenta = function(k, col){
+    const x = cubeta(k);
+    const v = rentas(x)[col];
+    const r = Math.round(v);
+    const tot = k === null ? " tot" : "";
+    if (col === "neto") return '<td class="dif ' + (r < 0 ? "r" : r > 0 ? "v" : "") + tot + '">' + (r > 0 ? "+" : r < 0 ? "−" : "") + pesos(Math.abs(v)) + "</td>";
+    if (!r) return '<td class="cero' + tot + '">$0</td>';
+    if (col !== "vt" && col !== "it") return '<td class="' + tot.trim() + '">' + pesos(v) + "</td>";
+    // las cancelaciones abren el detalle de las cuentas, igual que en CARTERA
+    const id = "cartR|" + (k === null ? "__tot__" : k) + "|" + col;
+    const per = k === null ? "Total de los " + periodos.length + " periodos" : periodos.find(function(p){ return p.k === k; }).largo;
+    DET_CART[id] = { lista: cartLista(x, col), etiqueta: filtro + " · " + per + " · " + CART_TITULO[col] + " (rentas netas)" };
+    return '<td class="' + (tot + " clicable").trim() + (DET_SEL === id ? " on" : "") + '" data-det="' + repEsc(id) + '">' + pesos(v) + "</td>";
+  };
+  const renglonRenta = function(col, rotulo, clase){
+    return "<tr" + (clase ? ' class="' + clase + '"' : "") + "><td>" + rotulo + "</td>" +
+      periodos.map(function(p){ return celdaRenta(p.k, col); }).join("") + celdaRenta(null, col) + "</tr>";
+  };
+  const filasRenta =
+    renglonRenta("vta", "VENTAS") +
+    renglonRenta("ins", "INSTALACIONES") +
+    renglonRenta("vt", "CANCELACIONES VOLUNTARIAS") +
+    renglonRenta("it", "CANCELACIONES INVOLUNTARIAS") +
+    renglonRenta("neto", "RENTA NETA", "total");
+
   let html = controles + resumen +
     '<section class="panel"><h2>CARTERA ' + sufijo + ' <span class="sub">' + repEsc(filtro) +
       " · ventas = fecha de validación (columna E) con ESTATUS Validada (columna K) · instalaciones = fecha de activación (columna F) · cancelaciones = CLIENTES CANCELADOS por " +
@@ -11243,7 +11285,11 @@ function carteraHtml(){
     '<section class="panel"><h2>CHURN POR TIPO ' + sufijo + ' <span class="sub">' + repEsc(filtro) +
       " · early churn vs churn general, cada uno con sus voluntarias e involuntarias · % early churn = early ÷ (early + general); " +
       "rojo si sube más de 1 punto sobre el total de la tabla, verde si baja más de 1, ámbar en medio · toca una cifra para ver las cuentas</span></h2>" +
-      '<div class="scroll"><table class="compacta">' + enc + "<tbody>" + filasChurn + "</tbody></table></div></section>";
+      '<div class="scroll"><table class="compacta">' + enc + "<tbody>" + filasChurn + "</tbody></table></div></section>" +
+    '<section class="panel"><h2>RENTAS NETAS ' + sufijo + ' <span class="sub">' + repEsc(filtro) +
+      " · pesos sin IVA (÷ 1.16) · ventas e instalaciones = columnas S + U de BASE DE DATOS, con las mismas fechas que CARTERA · cancelaciones = columna F de CLIENTES CANCELADOS · " +
+      "renta neta = instalaciones − cancelaciones · toca una cancelación para ver las cuentas</span></h2>" +
+      '<div class="scroll"><table class="compacta">' + enc + "<tbody>" + filasRenta + "</tbody></table></div></section>";
   if (DET_SEL && DET_CART[DET_SEL]) html += detalleCarteraHtml(DET_SEL);
 
   const notas = [];
@@ -11269,12 +11315,12 @@ function detalleCarteraHtml(id){
   return '<section class="panel detalle"><h2>Detalle · cancelaciones <span class="sub">' + repEsc(info.etiqueta) + " · " + lista.length +
     " cuenta(s) · toca otra cifra para cambiar, o la misma para cerrar</span></h2>" +
     '<div class="scroll"><table class="compacta"><thead><tr>' +
-    "<th>Cuenta</th><th>Fecha baja</th><th>Semana baja</th><th>Tipo cancelación</th><th>Tipo churn</th><th>Meses vida</th>" +
+    "<th>Cuenta</th><th>Renta sin IVA</th><th>Fecha baja</th><th>Semana baja</th><th>Tipo cancelación</th><th>Tipo churn</th><th>Meses vida</th>" +
     "<th>Motivo</th><th>Sub motivo</th><th>Cluster</th><th>Municipio</th><th>Canal</th><th>Plan</th><th>Vendedor</th><th>Fecha activación</th>" +
     "</tr></thead><tbody>" +
     lista.map(function(c){
       const vida = Number(c.vida);
-      return "<tr><td>" + repEsc(c.cuenta || "—") + "</td><td>" + f(c.fBaja) + "</td><td>" + (c.sem ? etiquetaSemana(c.sem) : "—") + "</td>" +
+      return "<tr><td>" + repEsc(c.cuenta || "—") + "</td><td>" + (c.renta ? "$" + (c.renta / CART_IVA).toLocaleString("es-MX", { minimumFractionDigits:2, maximumFractionDigits:2 }) : "—") + "</td><td>" + f(c.fBaja) + "</td><td>" + (c.sem ? etiquetaSemana(c.sem) : "—") + "</td>" +
         "<td>" + repEsc(c.tipoTxt || "—") + "</td><td>" + repEsc(c.churnTxt || "—") + "</td>" +
         "<td>" + (c.vida !== "" && isFinite(vida) ? vida.toFixed(1) : repEsc(c.vida || "—")) + "</td>" +
         '<td class="envuelve">' + repEsc(c.motivo || "—") + '</td><td class="envuelve">' + repEsc(c.sub || "—") + "</td>" +
