@@ -11336,7 +11336,9 @@ function carteraHtml(){
         : "la base arranca en " + arr.txt;
       return '<td class="cero' + tot + '" title="' + repEsc(por) + '">—</td>';
     }
-    const n = cartCifras(cubeta(k))[col];
+    const c = cartCifras(cubeta(k));
+    // "tc" = total de churn: early churn + churn general (voluntarias e involuntarias)
+    const n = col === "tc" ? c.ce + c.cg : c[col];
     const p = n / b.ini * 100;
     return '<td class="' + tot.trim() + '" title="' + repEsc(num(n) + " ÷ " + num(b.ini) + " base inicial") + '">' + p.toFixed(2) + "%</td>";
   };
@@ -11348,7 +11350,8 @@ function carteraHtml(){
     renglonPctChurn("ce", "EARLY CHURN") +
     renglonPctChurn("ve", "· voluntarias", "hijo") + renglonPctChurn("ie", "· involuntarias", "hijo") +
     renglonPctChurn("cg", "CHURN GENERAL") +
-    renglonPctChurn("vg", "· voluntarias", "hijo") + renglonPctChurn("ig", "· involuntarias", "hijo");
+    renglonPctChurn("vg", "· voluntarias", "hijo") + renglonPctChurn("ig", "· involuntarias", "hijo") +
+    renglonPctChurn("tc", "TOTAL % CHURN", "total");
 
   // ---- tabla aparte: lo mismo que CARTERA pero en rentas netas (sin el 16% de IVA) ----
   // ventas e instalaciones = columna S de BASE DE DATOS; cancelaciones = columna RENTA (F) de
@@ -11425,6 +11428,7 @@ function carteraHtml(){
       '<div class="scroll"><table class="compacta">' + enc + "<tbody>" + filasChurn + "</tbody></table></div></section>" +
     '<section class="panel"><h2>% CHURN ' + sufijo + ' <span class="sub">' + repEsc(filtro) +
       " · cada rubro del churn ÷ base inicial del " + unidad + " (en el Total, ÷ la base inicial del primer periodo) · " +
+      "TOTAL % CHURN = early churn + churn general ÷ base inicial · " +
       "lo que va contra la base es solo total plaza · pasa el cursor sobre una cifra para ver la división</span></h2>" +
       '<div class="scroll"><table class="compacta">' + enc + "<tbody>" + filasPctChurn + "</tbody></table></div></section>" +
     '<section class="panel"><h2>RENTAS NETAS ' + sufijo + ' <span class="sub">' + repEsc(filtro) +
