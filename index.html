@@ -11266,6 +11266,40 @@ function carteraHtml(){
     renglonBase("fin", "BASE FINAL") +
     renglon("neto", "ADICIONES NETAS", "total");
 
+  // ---- tabla aparte: porcentajes de CARTERA ----
+  // contra la base inicial del periodo: ventas, voluntarias, involuntarias y adiciones netas
+  // (en el Total: lo de todos los periodos ÷ la base inicial del primero); instalaciones ÷ ventas
+  const celdaPctCart = function(k, col){
+    const tot = k === null ? " tot" : "";
+    const c = cartCifras(cubeta(k));
+    let num_, den, rotDen, dec;
+    if (col === "ins"){ num_ = c.ins; den = c.vta; rotDen = "ventas"; dec = 1; }
+    else {
+      const b = base[k === null ? periodos[0].k : k];
+      if (!b){
+        const por = conFiltroGeo ? "la base es total plaza: quita el filtro de municipio y cluster para verla"
+          : "la base arranca en " + arr.txt;
+        return '<td class="cero' + tot + '" title="' + repEsc(por) + '">—</td>';
+      }
+      num_ = c[col]; den = b.ini; rotDen = "base inicial"; dec = 2;
+    }
+    if (!den) return '<td class="cero' + tot + '">—</td>';
+    const p = num_ / den * 100;
+    const txt = (p > 0 && col === "neto" ? "+" : "") + p.toFixed(dec) + "%";
+    const cls = col === "neto" ? "dif " + (p < 0 ? "r" : p > 0 ? "v" : "") : "";
+    return '<td class="' + (cls + tot).trim() + '" title="' + repEsc(cartNeto(num_) + " ÷ " + num(den) + " " + rotDen) + '">' + txt + "</td>";
+  };
+  const renglonPctCart = function(col, rotulo, clase){
+    return "<tr" + (clase ? ' class="' + clase + '"' : "") + "><td>" + rotulo + "</td>" +
+      periodos.map(function(p){ return celdaPctCart(p.k, col); }).join("") + celdaPctCart(null, col) + "</tr>";
+  };
+  const filasPctCart =
+    renglonPctCart("vta", "VENTAS") +
+    renglonPctCart("ins", "INSTALACIONES (CONVERSIÓN)") +
+    renglonPctCart("vt", "CANCELACIONES VOLUNTARIAS") +
+    renglonPctCart("it", "CANCELACIONES INVOLUNTARIAS") +
+    renglonPctCart("neto", "ADICIONES NETAS", "total");
+
   // ---- tabla aparte: early churn vs churn general, y qué parte de las bajas es early churn ----
   // % early churn = early ÷ (early + general); el color compara cada periodo contra el % del total
   // de la tabla: más de 1 punto arriba = rojo, más de 1 abajo = verde, en medio = ámbar
@@ -11351,6 +11385,11 @@ function carteraHtml(){
       "; base final = base inicial + instalaciones − voluntarias − involuntarias, y es la base inicial del siguiente" + (mes ? " mes" : "a semana") +
       " (solo total plaza) · adiciones netas = instalaciones − cancelaciones · toca una cancelación para ver las cuentas</span></h2>" +
       '<div class="scroll"><table class="compacta">' + enc + "<tbody>" + filas + "</tbody></table></div></section>" +
+    '<section class="panel"><h2>% CARTERA ' + sufijo + ' <span class="sub">' + repEsc(filtro) +
+      " · ventas, cancelaciones voluntarias, involuntarias y adiciones netas ÷ base inicial del " + unidad +
+      " (en el Total, ÷ la base inicial del primer periodo) · instalaciones (conversión) = instalaciones ÷ ventas · " +
+      "lo que va contra la base es solo total plaza · pasa el cursor sobre una cifra para ver la división</span></h2>" +
+      '<div class="scroll"><table class="compacta">' + enc + "<tbody>" + filasPctCart + "</tbody></table></div></section>" +
     '<section class="panel"><h2>CHURN POR TIPO ' + sufijo + ' <span class="sub">' + repEsc(filtro) +
       " · early churn vs churn general, cada uno con sus voluntarias e involuntarias · % early churn = early ÷ (early + general); " +
       "rojo si sube más de 1 punto sobre el total de la tabla, verde si baja más de 1, ámbar en medio · toca una cifra para ver las cuentas</span></h2>" +
