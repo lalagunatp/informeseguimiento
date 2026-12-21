@@ -926,6 +926,9 @@
         <div id="fCartClus"></div>
       </label>
     </div>
+    <div class="acciones">
+      <button id="btnCsvCartera" class="sec">Descargar CSV</button>
+    </div>
   </section>
 
   </aside>
@@ -12602,13 +12605,15 @@ function descargarCsv(){
   });
 
   if (!filas.length) return;   // nada que exportar
-  const nombres = { semana:"semanal", mes:"mensual", dias30:"ultimos30dias", vend0:"vend_x_eventos", os:"seguimiento_os", dupli:"cuentas_duplicadas", oprech:"op_rechazadas", equipos:"equipos", ordenes:"atencion_ordenes", sabana:"sabana_operaciones", nppf:"nppf" };
+  const nombres = { semana:"semanal", mes:"mensual", dias30:"ultimos30dias", vend0:"vend_x_eventos", os:"seguimiento_os", dupli:"cuentas_duplicadas", oprech:"op_rechazadas", equipos:"equipos", ordenes:"atencion_ordenes", sabana:"sabana_operaciones", nppf:"nppf", cartera:"cartera" };
   const csv = "\ufeff" + filas.map(function(f){
     return f.map(function(x){ return '"' + String(x === undefined || x === null ? "" : x).replace(/"/g, '""') + '"'; }).join(",");
   }).join("\n");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([csv], { type:"text/csv;charset=utf-8" }));
-  const semArchivo = esVistaOrdenes() ? el("ordSemana").value : el("semana").value;
+  const semArchivo = esVistaOrdenes() ? el("ordSemana").value
+    : VISTA === "cartera" ? (CART.periodo === "mes" ? "mensual" : "semanal") + "_" + String(CART.sel || "").replace(/[^\w-]+/g, "_")
+    : el("semana").value;
   a.download = (nombres[VISTA] || "reporte") + "_" + (semArchivo || "") + ".csv";
   a.click();
   setTimeout(function(){ URL.revokeObjectURL(a.href); }, 2000);
@@ -13055,6 +13060,7 @@ el("ordSemana").addEventListener("change", function(){ SEM_ORD_ELEGIDA = true; }
 llenarMulti("orddiasem");   // que el panel no se vea vacío mientras carga la pestaña
 el("btnRecargarOrdenes").addEventListener("click", function(){ ORD.estado = "sin cargar"; cargarOrdenes(); });
 el("btnCsvOrdenes").addEventListener("click", descargarCsv);
+el("btnCsvCartera").addEventListener("click", descargarCsv);
 el("hojaOrdenes").addEventListener("change", function(){ ORD.estado = "sin cargar"; if (esVistaOrdenes()) cargarOrdenes(); });
 // las columnas AC/AF se leen al armar los renglones, así que hay que releer la pestaña
 el("colOrdDia").addEventListener("change", function(){ ORD.estado = "sin cargar"; if (esVistaOrdenes()) cargarOrdenes(); });
