@@ -641,7 +641,7 @@
 <body>
 <header>
   <h1>Reporte de seguimiento · La Laguna</h1>
-  <p>Oportunidad · Venta validada · Instalaciones — semana en curso contra semana anterior <span class="ver">versión 101</span></p>
+  <p>Oportunidad · Venta validada · Instalaciones — semana en curso contra semana anterior <span class="ver">versión 102</span></p>
 </header>
 
 <div id="acceso" class="acceso">
@@ -1472,6 +1472,145 @@ let FILAS_COMPLETO = [];  // base sin filtrar por alcance (líderes): Cuentas du
 let FILAS_EQUIPO = [];    // líderes: lo que llegó de "accion:datos" (solo su equipo)
 let FUENTE_FILAS = "equipo";   // a cuál de las dos apunta FILAS en este momento
 let CARGANDO_COMPLETO = false;
+
+/* ---------- historial: la base llega en dos partes ----------
+   Al entrar solo se piden los renglones de los últimos MESES_RECIENTES meses (contando el
+   actual). Lo anterior se pide aparte, la primera vez que una vista lo ocupa, y se mezcla en
+   su lugar original: desde ahí todo queda igual que si la base hubiera llegado completa.
+   Cartera no necesita el renglón entero: pide lo anterior con solo sus 7 columnas.
+   Si el Apps Script publicado aún no sabe partir la base (no contesta "corte"), manda todo
+   y aquí se toma como completa. */
+const MESES_RECIENTES = 13;
+// vistas que buscan por cuenta, OS, nombre o domicilio en toda la base
+const VISTAS_CON_HISTORIAL = ["os", "ordenes", "sabana", "dupli", "buscador", "reporte", "nppf", "dias30"];
+function vistaPideHistorial(){
+  // Op Rechazadas arranca con todo el periodo; con semana o mes elegidos basta lo reciente
+  return VISTAS_CON_HISTORIAL.indexOf(VISTA) >= 0 || (VISTA === "oprech" && !el("opRechPeriodo").value);
+}
+let PEDIR_TODO = false;    // true = ya no se parte: se pide la base completa
+let HIST = histNuevo("");
+function histNuevo(corte){
+  // equipo / todos: cada una de las dos bases (FILAS_EQUIPO y FILAS_COMPLETO); todos = null si no se ha pedido
+  return { corte:corte, equipo:{ completa:true }, todos:null, cart:null, estado:"", error:"" };
+}
+function histParte(r, orden){
+  return r.corte ? { completa:!r.fuera, huella:r.huella, orden:orden } : { completa:true };
+}
+function corteReciente(){
+  const h = new Date(), d = new Date(h.getFullYear(), h.getMonth() - (MESES_RECIENTES - 1), 1);
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-01";
+}
+function corteFecha(){ const p = HIST.corte.split("-").map(Number); return new Date(p[0], p[1] - 1, p[2]); }
+function historialCompleto(){ return HIST.equipo.completa && (!HIST.todos || HIST.todos.completa); }
+
+// tabla con el lugar que cada renglón tiene en la base sin partir
+function tablaConPos(r){
+  const t = comoTabla({ datos: r.datos || [] });
+  t.rows.forEach(function(f, i){ f.pos = r.pos ? r.pos[i] : i; });
+  return t;
+}
+async function pedirAntes(parte, extra){
+  const h = HIST;
+  const r = await llamarProxy(Object.assign({ accion:"datos", token: TOKEN, antesDe: h.corte }, extra));
+  if (HIST !== h) return null;            // mientras tanto se recargó la base
+  if (!r || !r.ok) throw new Error((r && r.error) || "el proxy no devolvió el historial");
+  if (r.corte !== h.corte || r.huella !== parte.huella){
+    // la base cambió entre una petición y otra: las dos partes ya no embonan, se pide entera
+    PEDIR_TODO = true;
+    cargar();
+    return null;
+  }
+  const idx0 = IDX;
+  IDX = indicePorLetras(r.columnas || []);
+  try { return parsearBaseRows(tablaConPos(r).rows, parte.orden).filas; }
+  finally { IDX = idx0; }
+}
+
+async function cargarHistorial(){
+  if (HIST.estado || historialCompleto()) return;
+  const h = HIST;
+  h.estado = "cargando";
+  h.error = "";
+  try{
+    for (const cual of ["equipo", "todos"]){
+      const parte = h[cual];
+      if (!parte || parte.completa) continue;
+      const viejas = await pedirAntes(parte, cual === "todos" ? { completo:"1" } : {});
+      if (!viejas) return;
+      pegarTecnicos(viejas);
+      const junta = (cual === "todos" ? FILAS_COMPLETO : FILAS_EQUIPO).concat(viejas)
+        .sort(function(a, b){ return a.pos - b.pos; });
+      if (cual === "todos") FILAS_COMPLETO = junta; else FILAS_EQUIPO = junta;
+      if (FUENTE_FILAS === cual) FILAS = junta;
+      parte.completa = true;
+    }
+    h.estado = "";
+    armarPeriodos();
+    IDX_CANAL_CTA = null;
+    armarInstBase();
+    armarCanalPersona();
+    llenarSelectores();
+  }catch(e){
+    if (HIST !== h) return;
+    h.estado = "error";
+    h.error = e.message;
+  }
+  pintar();
+}
+
+async function cargarHistCartera(){
+  const h = HIST;
+  h.cart = { estado:"cargando", filas:[] };
+  try{
+    const viejas = await pedirAntes(h.equipo, { campos:"cartera" });
+    if (!viejas) return;
+    h.cart = { estado:"ok", filas:viejas };
+  }catch(e){
+    if (HIST !== h) return;
+    h.cart = { estado:"error", filas:[], error:e.message };
+  }
+  pintar();
+}
+function carteraLista(){ return HIST.equipo.completa || !!(HIST.cart && HIST.cart.estado === "ok"); }
+// lo que Cartera suma: la base, más lo anterior en versión ligera si no ha llegado completo
+function filasCartera(){ return HIST.equipo.completa ? FILAS : FILAS.concat(HIST.cart ? HIST.cart.filas : []); }
+
+function histReintentar(){
+  if (HIST.cart && HIST.cart.estado === "error") HIST.cart = null;
+  if (HIST.estado === "error") HIST.estado = "";
+  if (VISTA !== "cartera"){ PEDIR_TODO = true; cargarHistorial(); }
+  pintar();
+}
+function avisoHistorial(){
+  if (VISTA === "cartera" || historialCompleto()) return "";
+  const desde = "<b>" + fCorta(corteFecha()) + "</b>";
+  const boton = function(t){ return ' <button type="button" class="sec" data-historial>' + t + "</button>"; };
+  let txt = "";
+  if (HIST.estado === "cargando") txt = "Leyendo lo anterior al " + desde + "… mientras tanto, lo que ves solo incluye de esa fecha en adelante.";
+  else if (HIST.estado === "error") txt = "No se pudo leer lo anterior al " + desde + " (" + repEsc(HIST.error) + "): lo que ves solo incluye de esa fecha en adelante." + boton("Reintentar");
+  else if (["semana", "mes", "oprech"].indexOf(VISTA) >= 0) txt = "Semanas y meses a partir del " + desde + "." + boton("Ver historial anterior");
+  return txt ? '<section class="panel"><div class="aviso' + (HIST.estado === "error" ? " error" : "") + '">' + txt + "</div></section>" : "";
+}
+
+// semanas y meses que se pueden elegir. Sin el historial, solo los que están completos: un
+// renglón reciente puede traer una fecha de creación vieja, y ese mes saldría a medias
+function armarPeriodos(){
+  const semanas = new Set(), mm = new Set();
+  const min = historialCompleto() ? null : corteFecha();
+  FILAS_EQUIPO.forEach(function(f){
+    [f.fOp, f.fVal, f.fIns].forEach(function(d){
+      if (!d) return;
+      const s = isoSemana(d);
+      if (!min || lunesDe(s) >= min) semanas.add(s);
+      if (!min || d >= min) mm.add(claveMes(d));
+    });
+  });
+  SEMANAS = Array.from(semanas).sort();
+  MESES = Array.from(mm).sort().map(function(k){
+    return { clave:k, etq: NOMBRE_MES[Number(k.slice(5)) - 1] + " " + Number(k.slice(0, 4)) };
+  });
+}
+
 let SEMANAS = [];      // claves ordenadas
 let MESES = [];        // [{clave:"2026-07", etq:"julio 2026"}]
 let MES_TOCADO = false;
@@ -2463,7 +2602,8 @@ function reclasificarCanal(){
 // convierte los renglones crudos que manda el proxy (accion:datos) al mismo formato
 // que usa el resto de la app; se reutiliza tanto para la carga normal (ya filtrada
 // por alcance en el servidor) como para la carga completa que pide Cuentas duplicadas
-function parsearBaseRows(filas){
+// orden0: orden de las fechas ya conocido (el historial usa el mismo que la parte reciente)
+function parsearBaseRows(filas, orden0){
   // detecta el orden de las fechas cuando vienen como texto
   const muestras = [];
   for (let i = 0; i < filas.length && muestras.length < 4000; i++){
@@ -2475,7 +2615,7 @@ function parsearBaseRows(filas){
       if (typeof f === "string" && f.length >= 6) muestras.push(f);
     });
   }
-  const orden = detectarOrden(muestras);
+  const orden = orden0 || detectarOrden(muestras);
 
   function leerFecha(c){
     if (!c) return null;
@@ -2492,7 +2632,6 @@ function parsearBaseRows(filas){
   }
 
   const nuevas = [];
-  const semanas = new Set();
   let sinCruce = 0;
   let max = null;
 
@@ -2531,7 +2670,7 @@ function parsearBaseRows(filas){
       director: texto(celda(c, IDX.director)),
       lider:    texto(celda(c, IDX.lider)),
       coach:    texto(celda(c, IDX.coach)),
-      fOp: fOp, fVal: fVal, fIns: fIns
+      fOp: fOp, fVal: fVal, fIns: fIns, pos: f.pos
     };
     reg.osNorm = normOS(reg.os);
     reg.canal = canalDe(reg);
@@ -2540,12 +2679,11 @@ function parsearBaseRows(filas){
 
     [fOp, fVal, fIns].forEach(function(d){
       if (!d) return;
-      semanas.add(isoSemana(d));
       if (!max || d > max) max = d;
     });
   }
 
-  return { filas: nuevas, sinCruce: sinCruce, semanas: semanas, max: max };
+  return { filas: nuevas, sinCruce: sinCruce, max: max, orden: orden };
 }
 
 async function cargar(){
@@ -2556,15 +2694,16 @@ async function cargar(){
 
   // las dos consultas van al mismo tiempo
   const pTec = cargarMapaTecnico(id);
-  const pBase = llamarProxy({ accion:"datos", token: TOKEN });
+  const corte = corteReciente();
+  const pBase = llamarProxy(PEDIR_TODO ? { accion:"datos", token: TOKEN } : { accion:"datos", token: TOKEN, desde: corte });
 
-  let tabla;
+  let tabla, r;
   try{
-    const r = await pBase;
+    r = await pBase;
     await pTec;
     if (!r || !r.ok) throw new Error((r && r.error) || "el proxy no devolvió la base");
     IDX = indicePorLetras(r.columnas || []);
-    tabla = comoTabla({ datos: r.datos || [] });
+    tabla = tablaConPos(r);
   }catch(e1){
     avisar("No se pudo leer la base. <b>" + e1.message + "</b>", true);
     el("btnRecargar").disabled = false;
@@ -2574,8 +2713,9 @@ async function cargar(){
   const filas = tabla.rows || [];
   const resultado = parsearBaseRows(filas);
   const nuevas = resultado.filas;
-  const semanas = resultado.semanas;
   const max = resultado.max;
+  HIST = histNuevo(corte);
+  HIST.equipo = histParte(r, resultado.orden);
   INFO_TECNICO.sinCruce = resultado.sinCruce;
 
   FILAS = nuevas;
@@ -2586,18 +2726,7 @@ async function cargar(){
   IDX_CANAL_CTA = null;   // el cruce de canal por cuenta de Atención de órdenes se rearma
   FECHA_MAX = max;
   marcarFuente("base", "ok", max ? fCorta(max) : "", nuevas.length);
-  SEMANAS = Array.from(semanas).sort();
-
-  const mm = new Set();
-  FILAS.forEach(function(f){
-    [f.fOp, f.fVal, f.fIns].forEach(function(d){
-      if (d) mm.add(d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"));
-    });
-  });
-  MESES = Array.from(mm).sort().map(function(k){
-    const y = Number(k.slice(0, 4)), m = Number(k.slice(5)) - 1;
-    return { clave:k, etq: NOMBRE_MES[m] + " " + y };
-  });
+  armarPeriodos();
   if (!MES_TOCADO){
     const hoy = new Date();
     const k1 = hoy.getFullYear() + "-" + String(hoy.getMonth() + 1).padStart(2, "0");
@@ -4354,12 +4483,15 @@ async function cargarUltimasCargas(){
 
 let CANAL_COACH = new Map();
 
+// Siempre con lo reciente, haya llegado o no el historial: si no, el canal de una persona
+// cambiaría según las vistas que se hubieran abierto antes
 function armarCanalPersona(){
   PERSONA_CANAL = new Map();
   CANAL_COACH = new Map();
   const cuenta = {};
+  const c = corteReciente().split("-").map(Number), min = new Date(c[0], c[1] - 1, 1);
   FILAS.forEach(function(f){
-    if (!f.canal) return;
+    if (!f.canal || !(f.fOp >= min || f.fVal >= min || f.fIns >= min)) return;
     if (f.codTec) PERSONA_CANAL.set(normaliza(f.codTec), f.canal);
     if (f.numvendedor) PERSONA_CANAL.set(clave(f.numvendedor), f.canal);
     if (f.vendedor) PERSONA_CANAL.set(normaliza(f.vendedor), f.canal);
@@ -4467,13 +4599,19 @@ function necesitaBaseCompleta(){
 async function cargarBaseCompleta(){
   if (CARGANDO_COMPLETO || FILAS_COMPLETO.length || !necesitaBaseCompleta()) return;
   CARGANDO_COMPLETO = true;
+  const h = HIST;
+  // si ya se está usando el historial, esta base se pide entera de una vez
+  const todo = PEDIR_TODO || !h.corte || vistaPideHistorial();
   try{
-    const r = await llamarProxy({ accion:"datos", token: TOKEN, completo:"1" });
+    const r = await llamarProxy(Object.assign({ accion:"datos", token: TOKEN, completo:"1" }, todo ? {} : { desde: h.corte }));
     if (!r || !r.ok) throw new Error((r && r.error) || "el proxy no devolvió la base completa");
-    const tabla = comoTabla({ datos: r.datos || [] });
-    FILAS_COMPLETO = parsearBaseRows(tabla.rows || []).filas;
-    pegarTecnicos(FILAS_COMPLETO);
-    IDX_CANAL_CTA = null;   // ahora hay base completa: el cruce por cuenta mejora
+    if (HIST === h){          // si no, la base se recargó mientras tanto y ésta ya es vieja
+      const resultado = parsearBaseRows(tablaConPos(r).rows);
+      FILAS_COMPLETO = resultado.filas;
+      h.todos = histParte(r, resultado.orden);
+      pegarTecnicos(FILAS_COMPLETO);
+      IDX_CANAL_CTA = null;   // ahora hay base completa: el cruce por cuenta mejora
+    }
   }catch(e){
     FILAS_COMPLETO = [];
     avisar("No se pudo leer la base de todos los líderes. <b>" + e.message + "</b>", true);
@@ -11040,7 +11178,7 @@ function cartAgregar(periodos){
     if (!grp[k][g]) grp[k][g] = cartNuevo();
     return [acc[k], grp[k][g]];
   };
-  FILAS.forEach(function(f){
+  filasCartera().forEach(function(f){
     if (!cartCumple(f.cluster)) return;
     if (f.fVal && normaliza(f.estatus) === "VALIDADA"){
       const k = fn(f.fVal);
@@ -11098,6 +11236,17 @@ function cartNeto(n){ return (n > 0 ? "+" : "") + n.toLocaleString("es-MX"); }
 function carteraHtml(){
   DET_CART = {};
   const tit = "Cartera";
+  if (!carteraLista()){
+    // sin lo anterior, la base inicial y los periodos viejos saldrían mal: mejor no pintar cifras
+    el("cartControles").innerHTML = "";
+    el("cartControles2").innerHTML = "";
+    el("cartSubtit").textContent = "";
+    const fallo = HIST.cart && HIST.cart.estado === "error";
+    return '<section class="panel"><h2>' + tit + '</h2><div class="aviso' + (fallo ? " error" : "") + '">' +
+      (fallo ? "No se pudieron leer las ventas e instalaciones anteriores (" + repEsc(HIST.cart.error) + "). " +
+               '<button type="button" class="sec" data-historial>Reintentar</button>'
+             : "Leyendo ventas e instalaciones anteriores…") + "</div></section>";
+  }
   if (CANC.estado === "sin cargar" || CANC.estado === "cargando" || CARGANDO_CANC){
     el("cartControles").innerHTML = "";
     el("cartControles2").innerHTML = "";
@@ -11119,7 +11268,7 @@ function carteraHtml(){
     if (!k || clusters.has(k)) return;
     clusters.set(k, municipioDe({ cluster:c }));
   };
-  FILAS.forEach(function(f){ anota(f.cluster); });
+  filasCartera().forEach(function(f){ anota(f.cluster); });
   CANC.filas.forEach(function(c){ anota(c.cluster); });
   cartLlenar("cartMuni", Array.from(new Set(Array.from(clusters.values()))).sort(function(a, b){ return a.localeCompare(b, "es"); }));
   const selMu = cartSelDe("cartMuni");
@@ -11147,7 +11296,7 @@ function carteraHtml(){
   const opcN = mes ? [6, 12, 24] : [8, 12, 26, 52];
   // años con datos: ventas, instalaciones o cancelaciones
   const anios = new Set([new Date().getFullYear()]);
-  FILAS.forEach(function(f){ if (f.fVal) anios.add(f.fVal.getFullYear()); if (f.fIns) anios.add(f.fIns.getFullYear()); });
+  filasCartera().forEach(function(f){ if (f.fVal) anios.add(f.fVal.getFullYear()); if (f.fIns) anios.add(f.fIns.getFullYear()); });
   CANC.filas.forEach(function(c){ if (c.mes) anios.add(Number(String(c.mes).slice(0, 4))); });
   const listaAnios = Array.from(anios).filter(function(y){ return y > 2000 && y <= new Date().getFullYear(); }).sort(function(x, y){ return y - x; });
   el("cartSubtit").textContent = "total plaza; si quieres, acota por año, municipio o cluster" +
@@ -12193,6 +12342,8 @@ function pintar(){
 
   META_EQUIPO = null;
   let html = "";
+  // si viene en camino la base de todos los líderes, se espera: al llegar se vuelve a pintar
+  if (vistaPideHistorial() && !CARGANDO_COMPLETO) cargarHistorial();
 
   if (VISTA === "os"){
     if (OSPI.estado === "sin cargar" && !CARGANDO_OSPI) cargarOsPorInstalar();
@@ -12210,6 +12361,7 @@ function pintar(){
     html = nppfHtml();
   } else if (VISTA === "cartera"){
     if (CANC.estado === "sin cargar" && !CARGANDO_CANC) cargarCancelados();
+    if (!carteraLista() && !HIST.cart) cargarHistCartera();
     // el municipio sale de cruzar el cluster contra Clusters Colonias
     if (GEO.estado === "sin cargar") cargarGeocercas(true);
     html = carteraHtml();
@@ -12286,6 +12438,8 @@ function pintar(){
     html = '<section class="panel"><div class="aviso">Leyendo los resultados de todos los líderes… mientras tanto se muestra solo tu equipo.</div></section>' + html;
   }
 
+  html = avisoHistorial() + html;
+
   const items = [];
   let n = 0;
   html = html.replace(/<section class="panel"><h2>([\s\S]*?)<\/h2>/g, function(todo, h2){
@@ -12297,6 +12451,7 @@ function pintar(){
   });
 
   el("salida").innerHTML = html;
+  Array.prototype.forEach.call(el("salida").querySelectorAll("[data-historial]"), function(b){ b.addEventListener("click", histReintentar); });
   rsActivar();
   if (VISTA === "cartera") activarCartera();
   if (VISTA === "reporte") activarReporte();
@@ -12732,8 +12887,15 @@ function pintarDescargaTec(){
     }
     if (GEO.estado === "cargando") aviso += "<br>Cargando los municipios…";
   }
+  // fechas anteriores a lo que ya está cargado: se pide el historial y no se descarga a medias
+  const faltaHist = !!desde && !historialCompleto() && desde < corteFecha();
+  if (faltaHist){
+    aviso = HIST.estado === "error" ? "No se pudo leer lo anterior al " + fCorta(corteFecha()) + ": usa Reintentar, abajo."
+                                    : "Leyendo las instalaciones anteriores al " + fCorta(corteFecha()) + "…";
+    if (!HIST.estado) cargarHistorial();
+  }
   el("dtResumen").innerHTML = aviso;
-  btn.disabled = !filas.length || !desde || !hasta || desde > hasta;
+  btn.disabled = !filas.length || !desde || !hasta || desde > hasta || faltaHist;
   btn.textContent = filas.length ? "Descargar CSV · " + filas.length.toLocaleString("es-MX") + " renglón(es)" : "Descargar CSV";
 
   // vista previa: los primeros renglones, tal cual salen en el archivo
